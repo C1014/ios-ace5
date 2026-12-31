@@ -765,7 +765,7 @@ beside the code, so the file named in each heading has the full explanation.
 
 | Argument | What the source says |
 | --- | --- |
-| `doze` | doze=1: on (default 0) |
+| `doze` | doze=0: never (default 1) |
 | `doze_after` | doze_after=N: it begins N ms after the display went dark (default 3000) |
 | `doze_mhz` | doze_mhz=N: the governed cores' most while it lasts (default 1400; 0: no limit) |
 | `doze_ms` | doze_ms=N: the moments are N ms apart (default 40, at most 50: the speakers' feeder is late after 60) |

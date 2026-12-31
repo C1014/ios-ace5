@@ -8,12 +8,12 @@
  * all. It begins DOZE_AFTER_MS after the display went dark and ends at once when the display is switched on, or something is played or
  * recorded: whoever waits is woken. What comes in from outside (a message, a call) is seen DOZE_MS later at the most.
  *
- * Off by default: in one of the few starts with it the Wi-Fi joined and then carried nothing. Whether the doze has to do with that is not
- * known yet. The Wi-Fi's own two loops are left out since, unless nw_doze= names them.
+ * The Wi-Fi's own two loops are left out (nw_doze= names them): in one of six starts with them in it the Wi-Fi lost the network twice, joined
+ * again and then carried nothing. Whether that had to do with it is not known; without them, and with no doze, no start of three each did so.
  *
  * The sysctl hw.doze says whether it is on now, hw.doze_times how often it began. Boot-args:
  *
- * doze=1: on (default 0)
+ * doze=0: never (default 1)
  * doze_ms=N: the moments are N ms apart (default 40, at most 50: the speakers' feeder is late after 60)
  * doze_after=N: it begins N ms after the display went dark (default 3000)
  * doze_mhz=N: the governed cores' most while it lasts (default 1400; 0: no limit)
@@ -26,7 +26,7 @@
 
 #include "doze.h"
 
-static TUNABLE(uint32_t, doze_on, "doze", 0);
+static TUNABLE(uint32_t, doze_on, "doze", 1);
 static TUNABLE(uint32_t, doze_ms, "doze_ms", 40);
 static TUNABLE(uint32_t, doze_after_ms, "doze_after", 3000);
 static TUNABLE(uint32_t, doze_mhz, "doze_mhz", 1400);

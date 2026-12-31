@@ -210,18 +210,19 @@ own for "giuliac" (pexpert/arm/pe_bootargs.c), and `bench run` refuses a line th
 fs/ramfs: a commit takes in what programs changed through mappings of files (298 files at the first look): before, those were lost at every end.
 The icons are drawn again at every start all the same (98): not found yet.
 
-## The display dark: the doze (`doze=1`, off by default, 2026-12-31)
+## The display dark: the doze (2026-12-31)
 
 The screen never went off by itself: `noautolock=1`, from the first days, was still among the default boot arguments. It is an option for tests now.
 
 With it dark, a still phone's processors did 2.1 s of work in 12, and 85 % of that was asking: the Wi-Fi's loop, the links to the modem and the audio DSP,
 the speakers' feeder, the touch chip and the governor every 2 to 8 ms, and in backboardd the sensors' threads, seventy looks a second. Three seconds after the
 display went dark, with nothing heard and no call, they all wait for the same moments, 40 ms apart (`drivers/board/doze.c`, `hw.doze`), and the
-sensors' threads for 250 ms; the governed cores stay under 1.4 GHz. The display on, or a sound, ends it at once: 0.93 s in 12 instead of 2.17 (one start of each, looked at four minutes after it).
+sensors' threads for 250 ms; the governed cores stay under 1.4 GHz. The display on, or a sound, ends it at once (`doze=0`: never). 0.93 s in 12 instead of 2.17, with everything in it
+(one start of each, looked at four minutes after it).
 
-**Off until the Wi-Fi is cleared.** In one start with it the Wi-Fi joined, lost the network twice, and then carried no frame for two minutes; in another
-all was well, as in the one without it that was watched. Too few to say. The Wi-Fi's loop and the look at its pins are left out of the doze since
-(`nw_doze=3`: with them); to be decided by several starts of each, frames counted (`nw:   data:` in the log, said at every stage now).
+**The Wi-Fi is left out of it.** In one of six starts with the Wi-Fi's loop and the look at its pins in the doze (`nw_doze=3`) the Wi-Fi lost the network twice, joined
+again, and then carried no frame for two minutes. Five others were fine, as were three without a doze and three with it but for those two, which is the
+default. Its frames are in the log at every stage now (`nw:   data:`). Without the two the processors' time in the dark is some 1.3 s in 12.
 
 "Off" is brightness 0, and the interface went on sending the panel its picture 120 times a second. It is a command-mode panel with a memory of its own,
 so `INTF_TEAR_AUTOREFRESH_CONFIG` is 0 while it is dark and has its old value again when it is lit (24 frames in 200 ms at once). What does

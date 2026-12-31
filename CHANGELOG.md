@@ -10,8 +10,8 @@ On the OnePlus Ace 5, newest first. What was there before this phone:
 - The screen turns off by itself again. An option from the first days, when nothing could wake it, had kept it on for good, however it
   was woken, and the phone warm with it
 - The panel is sent no more pictures while the screen is dark (`dark_scan=1`: as before)
-- To try, off by default: a doze (`doze=1`). With the screen dark and nothing playing the phone does less than half the work it did. Whether it can
-  disturb the Wi-Fi is not settled yet
+- A doze: with the screen dark and nothing playing, the phone does some 40 % less. The drivers look for news 25 times a second, all at once, not
+  hundreds of times each, and the processors stay slower. It ends at the first touch, button or sound (`doze=0`: off)
 - With the screen on, the sensors cost less of the processor
 - Sound no longer goes away until the next start of the phone: a command the speaker amplifiers do not answer is repeated, and a start of theirs that fails is tried again
 - YouTube Music's video mode plays: frames a player asks to have decoded but not shown come back marked so, and a picture's colours are found when they are asked for all at once

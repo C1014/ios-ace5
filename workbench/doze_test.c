@@ -30,8 +30,7 @@ main(void)
 	pthread_t thread;
 	uint64_t at, step;
 
-	CHECK(doze_on == 0);                    /* (the default) */
-	doze_on = 1;
+	CHECK(doze_on == 1);                    /* (the default) */
 	doze_ms = 50;
 	doze_after_ms = 60;
 	/* lit: never, and a wait is what was asked for */
