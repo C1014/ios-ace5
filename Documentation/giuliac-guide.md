@@ -66,7 +66,8 @@ It says what it is about to do and asks. In order:
 
 Built the first alpha by hand already? `git pull` in `ios-ace5`, then `ios-ace5/install.sh --phone-files phone-files --ipsw FILE`: it uses what is there, a `theos` of your
 own included, and asks before it updates iOS on the phone. Your apps and data in iOS stay.
-Files copied before 2026-12-31 have no firmware for the video chip: videos then play as they did, on the processor. Leave `--phone-files` out once, with the phone in Android, and they are copied anew.
+Files copied before 2026-12-31 have no firmware for the video chip: videos then play as they did, on the processor. To have it, delete the folder `phone-files` in `ace5` and start
+`install.sh` with the phone in Android and without `--phone-files`: they are copied anew.
 
 Stop it whenever you like and start it again: it goes on where it was. `install.sh check` only looks at the computer, `build` stops before the phone is
 written to, `phone` does only that part, `start` starts iOS from the computer. What it did is in `logs/install.log`.

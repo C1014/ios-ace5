@@ -243,6 +243,11 @@ check_phone() {         # in Android, the right one, with root; waits for the ca
 	good "OnePlus Ace 5 ($(ask_phone 'getprop ro.product.model')), Android, root"
 }
 phone_files() {
+	local tables=$R/drivers/board/own_imx906.h
+	# (a copy of ours that was deleted: made anew)
+	if [ -f "$STATE/phone-files" ] && [ ! -d "$WORK/phone-files" ]; then rm -f "$STATE/phone-files" "$STATE/phone-files-begun" "$STATE/built-phone"; fi
+	# (made by an older version, without the photographs' settings: made again out of the same files)
+	if [ -f "$tables" ] && ! grep -q imx906_8192x6144 "$tables"; then rm -f "$STATE/built-phone"; fi
 	[ ! -f "$STATE/built-phone" ] || return 0
 	title "Your phone's own files"
 	if [ -z "$PHONE_FILES" ]; then

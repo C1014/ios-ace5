@@ -109,6 +109,12 @@ ok "it uses the phone's files and Apple's" 'called "build unpack ipsw=$F pull=ph
 ok "a build writes nothing to the phone" '! called WRITE'
 : > "$T/calls"; run '' build
 ok "a second build has nothing left to do, and asks nothing" '[ $rc = 0 ] && ! called . && said "done before"'
+mkdir -p "$T/w/ios-ace5/drivers/board"; echo imx906_2048x1536 > "$T/w/ios-ace5/drivers/board/own_imx906.h"; run '' build
+ok "tables of an older version are made again, without the phone" '[ $rc = 0 ] && called "build phone" && called "pull=phone-files" && ! called "pull "'
+echo imx906_8192x6144 > "$T/w/ios-ace5/drivers/board/own_imx906.h"; : > "$T/calls"; run '' build
+ok "... and today's are left" '[ $rc = 0 ] && ! called .'
+rm -r "$T/w/phone-files"; run '' build
+ok "a deleted copy of the phone's files is made anew" '[ $rc = 0 ] && called "pull " && called "build phone"'
 fresh; run 'n\n' build
 ok "no download without a yes" '[ $rc = 1 ] && said "nothing can be built" && ! called "build"'
 fresh; echo damaged > "$T/apple"; run 'y\n' build
