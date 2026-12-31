@@ -1,0 +1,102 @@
+# iOS 27 on the OnePlus Ace 5: the alpha, step by step
+
+For the **OnePlus Ace 5 with the Snapdragon 8 Gen 3** (PKG110, `ro.product.device` = `OP5D2BL1`, called *giuliac* here). Not the Ace 5 Pro, the
+Ace 5 Ultra, the OnePlus 13R or anything else: the scripts stop on another phone, and a kernel for this one must not be started on them.
+
+**This is an alpha, and source code only.** You build it yourself from Apple's iOS download and your own phone's files. It was made on, and has
+been tried on, **one phone**.
+
+## Read this first
+
+- **Never write to the modem's own partitions**: `modemst1`, `modemst2`, `fsg`, `fsc`, `oplusstanvbk_a/_b`, `oplusdycnvbk_a/_b`. They hold your IMEI
+  and the radio's calibration, and nobody can give them back to you. Nothing here writes them, and the scripts do not copy them either. Do not
+  flash "all partitions" of another phone.
+- **It runs hot.** 65 to 95 C on the chip's sensors in use, more than Android. A guard slows the processor from 85 C on, until it is under 77 C; it does not make it cool.
+  Do not leave it under a pillow, in the sun, or running unattended on the charger.
+- **There is no speaker protection.** Android watches the speakers' heat and travel, this port does not: sound is kept 12 dB under full scale
+  for that. Do not raise it (`voice_vol`, `voice_loud` and their like).
+- **Mobile data.** With it switched on in iOS, the phone is online through your operator from the start until Wi-Fi has joined, and iOS uses it. Without
+  a data plan that can cost you credit: switch it off in Settings > Cellular.
+- **Your data.** iOS's storage is a file of 64 to 256 GB in Android's `/data`. `gsi_tool wipe`, or a factory reset, deletes iOS with everything in
+  it; an unlocked bootloader means Android was wiped already. Back up both.
+- **Android's recovery is replaced** when iOS is to start without a computer. `write-recovery.sh` keeps a copy first: do not lose it.
+- **Emergency calls**: calls have worked on the developer's network. Do not count on them.
+- **What you build is for your own phone.** The images hold Apple's, OnePlus's and Qualcomm's files, a made-up serial number of your phone's own, and
+  a kernel in which GPL-2.0-only code is linked to Apple's APSL code, which cannot be passed on together. Share the source, never the images.
+
+## What works, and what does not
+
+Apps come as decrypted IPAs of your own. This version has **no tools for downloading or opening App Store apps**, and will not get any.
+
+| | |
+|---|---|
+| Works | screen at 120 Hz and touch, the GPU, Wi-Fi, Bluetooth, calls, texts, mobile data, speakers and microphones, haptics, battery, rotation, compass, auto-brightness, True Tone, Night Shift, three cameras (1x with autofocus, 0.5x, front), screen recording, video playback, the infrared transmitter (the app IR Remote; only its fan has been tried), installing decrypted IPAs (hold the Home Screen, "+" or "Edit", Install IPA) |
+| Built in, not tried on this phone | GPS |
+| Works, with a catch | the first two or three minutes after a start: iOS indexes the apps' shortcuts then, one core is busy and the phone gets warm |
+| To try | ten bits a colour on the display (`fb_ten=1`, off by default): smoother gradients. HDR video is shown as ordinary video |
+| Does not | signing in to an Apple Account (Apple wants an activation that needs an iPhone's security chip: so no iCloud, iMessage, FaceTime, or App Store downloads), protected video, Face ID and passcode security (there is no Secure Enclave), the flashlight, image stabilisation, 12 and 50 megapixel photos |
+
+## What you need
+
+- The phone with an **unlocked bootloader** and **root for the shell** (KernelSU or Magisk), and 80 GB free or more.
+- A computer with Linux (made on CachyOS, with clang 21), 16 GB of memory, 150 GB of space, and these: `git curl python3 make clang lld llvm flex bison
+  unzip xz zstd 7z imagemagick openssl`, `adb`, `fastboot`, and Rust by [rustup](https://rustup.rs) with `rustup target add aarch64-apple-ios`.
+- [theos](https://theos.dev/docs/installation-linux) with its toolchain, and `iPhoneOS16.5.sdk` from [theos/sdks](https://github.com/theos/sdks) in `theos/sdks`.
+- Apple's iOS 27.0 (24A437) for the iPhone 11: `iPhone12,1_27.0_24A437_Restore.ipsw`, and [ipsw](https://github.com/blacktop/ipsw), which opens it.
+
+## Build it (nothing is written to the phone)
+
+```sh
+mkdir ace5 && cd ace5
+git clone https://github.com/C1014/ios-ace5.git            # it has to be called ios-ace5: the builds go beside it
+ln -s ~/theos theos
+ios-ace5/tools/giuliac/pull-phone.sh phone-files          # your phone's files; phone in Android, read only
+IPSW=~/iPhone12,1_27.0_24A437_Restore.ipsw PHONE_PULL=$PWD/phone-files ios-ace5/tools/giuliac/build-all.sh
+```
+
+It runs for a few hours the first time. When a step fails, its log is in `logs/build-NAME.log`; `STEP=NAME` goes on from it, `ONLY=NAME` does it alone.
+The Wi-Fi board data is chosen by region: `REGION=b0c` (China, PKG110) unless you say `b0i`, `b0e` or `b0a`. With the wrong one 5 GHz finds nothing.
+
+## Put it on the phone
+
+**1. iOS's system, into Android's free space** (the phone in Android; it may restart once by itself):
+
+```sh
+IOS_HYPER_DEVICE=OP5D2BL1 ios-ace5/tools/ios-hyper/phone/install-system.sh out/system27.apfs 128
+```
+
+**2. Start it from the computer**, with the cable in. The kernel goes into the phone's memory only, so a normal restart is Android again:
+
+```sh
+./start-ios.sh first 3600
+```
+
+About a minute to the lock screen. `ios-ace5/bench stop` (with `BENCH_BOARD=giuliac`) ends it cleanly; holding the keys loses iOS's last seconds of data.
+
+**3. Start it without a computer**, once step 2 has worked for you. Try the image from memory first, then write it:
+
+```sh
+fastboot boot out/ios-recovery.img        # in the bootloader: iOS has to come up
+./write-recovery.sh out/ios-recovery.img  # in Android: keeps a copy of your recovery in out/phone-backup, then writes and compares
+adb reboot recovery
+```
+
+From then on "restart to recovery" starts iOS and a normal restart Android. Volume Down held at the start: the loader waits for the computer.
+
+## Take it off again
+
+- Your recovery: `./write-recovery.sh out/phone-backup/recovery-HASH.img`, the copy made before the first write.
+- iOS and everything in it: in Android, `adb shell su -c 'gsi_tool wipe'`. **This cannot be undone.**
+
+## If something goes wrong
+
+- **Black screen or stuck:** hold Power and Volume Up for about 15 seconds; the phone starts Android.
+- **It stays in the bootloader:** `fastboot reboot`. If it comes back there each time: `fastboot boot out/ios-recovery.img` once, then restart.
+- **"QUSB" on the computer, nothing on the screen:** Qualcomm's crash dump mode. Hold Power and Volume Up until it restarts.
+- Never ask Android to restart (`adb reboot`) in its first minute: its shutdown can lock up for five minutes.
+
+A report helps with your Android version, the step, and the last lines of the log. **Look through a log before you post it**: it can hold network names,
+phone numbers and addresses.
+
+How it works inside, and what was found on the way: [the board's notes](../arch/arm64/boot/dts/giuliac/README.md).
+Everybody's work this stands on: [NOTICE.md](../NOTICE.md).

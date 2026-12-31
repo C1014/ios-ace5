@@ -1,0 +1,181 @@
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 539a785..09264c9 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -13,6 +13,7 @@
+ #import <IOSurface/IOSurface.h>
+ #else
+ #import <IOSurface/IOSurfaceRef.h>
++extern "C" void hakios_nm_importing(uint32_t surface);
+ #import <IOSurface/IOSurfaceObjC.h>
+ #endif
+ #import <QuartzCore/CAMetalLayer.h>
+@@ -8625,6 +8626,7 @@ nmv2_ios_root_unlocked:
+     const uint16_t rootLayout = wantUbwc4 ? NM_LAYOUT_UBWC_4 : NM_LAYOUT_LINEAR;
+     NmV2ResourceInfo rootInfo{};
+     uint32_t effGpuAccess = effWantRo ? 1u : 3u;
++    hakios_nm_importing(iosurfaceId); // (giuliac: hakios_adapter.cpp tells the kernel whose memory it is)
+     int32_t rc = nm_v2_resource_alloc_ex(
+         _dev, NM_RES_EXTERNAL_IOSURFACE, totalPinBytes, 4096, fmt, rootLayout,
+         width, height, bpr, pageAlignedBase, effGpuAccess, &effGpuAccess, &rootInfo);
+@@ -8645,6 +8647,7 @@ nmv2_ios_root_unlocked:
+                 width, height, bpr, pageAlignedBase, effGpuAccess, &effGpuAccess, &rootInfo);
+         }
+     }
++    hakios_nm_importing(0);
+     if (rc != NM_V2_OK) {
+         if (rootInfo.token_id != 0) {
+             // P1 #2: Kernel BO_IMPORT+BO_MAP succeeded, registry rejected, and rollback BO_FREE
+@@ -44164,6 +44167,23 @@ static inline Class nm_v2_device_superclass(void) {
+     return devCls ? class_getSuperclass(devCls) : Nil;
+ }
+ 
++// (hakios 2026-12-30) Which library asks: 1 RenderBox, 2 ANGLE, 0 another. dladdr() looks through a library's whole symbol table for the nearest
++// name, which nobody wants here, and the window server asks several times a frame: 9 % of its time. Each place that asks is looked up once.
++static int nm_hakios_caller(const void *address) {
++    static std::atomic<uint64_t> known[64];         // the address, and what it is in the top bits (+ 1)
++    const uint64_t pc = (uint64_t)(uintptr_t)address & 0x7fffffffffull;
++    std::atomic<uint64_t> &place = known[(pc >> 2) & 63];
++    const uint64_t was = place.load(std::memory_order_relaxed);
++    if ((was & 0x7fffffffffull) == pc && (was >> 60) != 0) return (int)(was >> 60) - 1;
++    Dl_info caller{};
++    int kind = 0;
++    if (dladdr((const void *)(uintptr_t)pc, &caller) && caller.dli_fname) {
++        kind = strstr(caller.dli_fname, "/RenderBox.framework/") ? 1 : strstr(caller.dli_fname, "/libANGLE") ? 2 : 0;
++    }
++    place.store(pc | (uint64_t)(kind + 1) << 60, std::memory_order_relaxed);
++    return kind;
++}
++
+ @implementation NMV2DeviceMethods
+ 
+ - (BOOL)respondsToSelector:(SEL)selector {
+@@ -44770,15 +44790,7 @@ static inline Class nm_v2_device_superclass(void) {
+             return YES;
+         case MTLGPUFamilyApple3:
+             {
+-                void *bt[2] = {nullptr, nullptr};
+-                if (backtrace(bt, 2) >= 2 && bt[1]) {
+-                    Dl_info caller{};
+-                    if (dladdr(bt[1], &caller) && caller.dli_fname &&
+-                        strstr(caller.dli_fname, "/RenderBox.framework/")) {
+-                        return NO;
+-                    }
+-                }
+-                return YES;
++                return nm_hakios_caller(__builtin_return_address(0)) == 1 ? NO : YES;
+             }
+ #else
+         case MTLGPUFamilyApple1:
+@@ -44818,6 +44830,13 @@ static inline Class nm_v2_device_superclass(void) {
+         }
+ #endif
+         case MTLGPUFamilyApple4: {
++#if !TARGET_OS_OSX
++            // (hakios 2026-12-30) ANGLE, WebKit's WebGL, makes no OpenGL ES 3 context below Apple4 (DisplayMtl::getMaxSupportedESVersion):
++            // no WebGL 2, and maps like Windy.com's stay grey. Told to ANGLE alone: CoreAnimation would draw with tile shaders.
++            if (nm_hakios_caller(__builtin_return_address(0)) == 2) {
++                return YES;
++            }
++#endif
+             // In WindowServer, QuartzCore checks `supportsFamily:Apple4` (MetalContext+3821 bit 3)
+             // at 4 sites: `create_variable_blur_mip_surface`, `capture_backdrop`,
+             // `create_blur_surface_internal`, and `add_path_buffer_texture`. With Apple4=NO it falls
+diff --git a/rust/backend-xnu-adreno/src/lib.rs b/rust/backend-xnu-adreno/src/lib.rs
+index 3dd1d14..9215c2c 100644
+--- a/rust/backend-xnu-adreno/src/lib.rs
++++ b/rust/backend-xnu-adreno/src/lib.rs
+@@ -273,6 +273,13 @@ struct IovaAllocator {
+     free_ranges: BTreeMap<u64, u64>,
+ }
+ 
++/// What the kernel makes buffers of. On iOS over HakiosGPU that is its own 16 KiB page: a buffer asked for in 4 KiB steps comes back
++/// larger, and the next one's address would lie inside it.
++#[cfg(target_os = "ios")]
++const IOVA_STEP_BYTES: u32 = 16384;
++#[cfg(not(target_os = "ios"))]
++const IOVA_STEP_BYTES: u32 = ADRENO740_PAGE_BYTES;
++
+ impl IovaAllocator {
+     fn new(va_start: u64, va_size: u64) -> Result<Self, XnuAdrenoError> {
+         if va_size == 0 || va_start.checked_add(va_size).is_none() {
+@@ -284,7 +291,7 @@ impl IovaAllocator {
+     }
+ 
+     fn alloc(&mut self, size: u64, align: u64) -> Result<u64, XnuAdrenoError> {
+-        let page = u64::from(ADRENO740_PAGE_BYTES);
++        let page = u64::from(IOVA_STEP_BYTES);
+         let min_align = align.max(page);
+         if size == 0 || !min_align.is_power_of_two() {
+             return Err(XnuAdrenoError::InvalidArgument("invalid IOVA alloc size/align"));
+diff --git a/rust/backend-xnu-adreno/src/transport.rs b/rust/backend-xnu-adreno/src/transport.rs
+index 095a645..77a85b2 100644
+--- a/rust/backend-xnu-adreno/src/transport.rs
++++ b/rust/backend-xnu-adreno/src/transport.rs
+@@ -110,13 +110,16 @@ pub mod iokit {
+     #[link(name = "IOKit", kind = "framework")]
+     unsafe extern "C" {
+         fn mach_task_self() -> MachPort;
++        #[cfg_attr(target_os = "ios", link_name = "hakios_nm_open")] // (hakios_adapter.cpp)
+         fn IOServiceOpen(
+             service: IoService,
+             owning_task: MachPort,
+             open_type: u32,
+             connect: *mut IoConnect,
+         ) -> KernReturn;
++        #[cfg_attr(target_os = "ios", link_name = "hakios_nm_close")] // (hakios_adapter.cpp)
+         fn IOServiceClose(connect: IoConnect) -> KernReturn;
++        #[cfg_attr(target_os = "ios", link_name = "hakios_nm_call")] // (hakios_adapter.cpp)
+         fn IOConnectCallStructMethod(
+             connection: IoConnect,
+             selector: u32,
+@@ -125,6 +128,7 @@ pub mod iokit {
+             output_struct: *mut u8,
+             output_struct_cnt: *mut usize,
+         ) -> KernReturn;
++        #[cfg_attr(target_os = "ios", link_name = "hakios_nm_map")] // (hakios_adapter.cpp)
+         fn IOConnectMapMemory64(
+             connect: IoConnect,
+             memory_type: u32,
+@@ -133,6 +137,7 @@ pub mod iokit {
+             of_size: *mut MachVmSize,
+             options: u32,
+         ) -> KernReturn;
++        #[cfg_attr(target_os = "ios", link_name = "hakios_nm_unmap")] // (hakios_adapter.cpp)
+         fn IOConnectUnmapMemory64(
+             connect: IoConnect,
+             memory_type: u32,
+diff --git a/rust/native-metal-v2-ffi/src/lib.rs b/rust/native-metal-v2-ffi/src/lib.rs
+index f165a26..0c56a5f 100644
+--- a/rust/native-metal-v2-ffi/src/lib.rs
++++ b/rust/native-metal-v2-ffi/src/lib.rs
+@@ -11419,6 +11419,13 @@ pub extern "C" fn nm_v2_batch_commit_with_seeds(
+     })
+ }
+ 
++/// (hakios) NM_V2_USER_CLEAN=1: cleaned by the library as well, as upstream
++#[cfg(target_os = "ios")]
++fn kernel_cleans_imports() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("NM_V2_USER_CLEAN").is_none())
++}
++
+ fn batch_commit_impl(
+     dev: *mut NmV2Device,
+     batch: *mut NmV2CommandBatch,
+@@ -13112,6 +13119,15 @@ fn batch_commit_impl(
+             } else {
+                 (0u64, u64::MAX)
+             };
++            // (hakios 2026-12-30) Not cleaned here on this kernel, for the second time in each submission: it pushes every import it is
++            // given out of the caches itself, whole and last (BoardGPU.cpp submit(), by the names `scoped_imports` gives it, or all of them),
++            // and buffers of our own are write-combined for the CPU. This loop was half of all the window server's processor time.
++            // IOSurfaces go on as before: the kernel goes by their seeds.
++            #[cfg(target_os = "ios")]
++            if root_tok.kind != native_metal_schema::ResourceKind::ExternalIoSurface as u16 && kernel_cleans_imports() {
++                pending_cleans.push((root_tok, managed_info, 0, 0));
++                continue;
++            }
+             match g.backend.prepare_gpu_visible_range(root_tok, off, req_len) {
+                 Ok(Some((ptr, len))) => {
+                     prof_clean_bytes = prof_clean_bytes.saturating_add(len as u64);
