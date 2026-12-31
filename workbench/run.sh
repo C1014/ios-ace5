@@ -53,6 +53,7 @@ outdated maintainers_test || { python3 "$HERE/maintainers_test.py" 2>&1 | tail -
 outdated logcheck_test || { python3 "$HERE/logcheck_test.py" 2>&1 | tail -3 || failed=1; }
 outdated phone_day_test || { python3 "$HERE/phone_day_test.py" 2>&1 | tail -3 || failed=1; }
 outdated phone_ready_test || { python3 "$HERE/phone_ready_test.py" 2>&1 | tail -3 || failed=1; }
+outdated install_test || { bash "$HERE/install_test.sh" 2>&1 | tail -15 || failed=1; }
 outdated release_test || { python3 "$HERE/release_test.py" 2>&1 | tail -3 || failed=1; }
 outdated kconfig_test || { python3 "$HERE/kconfig_test.py" 2>&1 | tail -3 || failed=1; }
 outdated objchash_test || { python3 "$HERE/objchash_test.py" 2>&1 | tail -3 || failed=1; }

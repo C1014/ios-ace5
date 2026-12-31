@@ -6,8 +6,14 @@ Android; iOS starts from a computer, or from the phone's Recovery.
 **An early alpha, source code only.** You build it yourself from Apple's iOS download and your own phone's files. It has been tried on
 **one phone**. Not for the Ace 5 Pro, the Ace 5 Ultra, the OnePlus 13R or any other phone.
 
-**Start with [the step-by-step guide](Documentation/giuliac-guide.md)**, warnings included: what works, what does not, what you need, how to
-build it, put it on the phone and take it off again.
+**Read [the guide](Documentation/giuliac-guide.md) first**, warnings included: what works, what does not, what you need, and how to take it off again.
+Then one command does it, and asks before each thing it writes to the phone:
+
+```sh
+mkdir ace5 && cd ace5
+git clone https://github.com/C1014/ios-ace5.git
+ios-ace5/install.sh
+```
 
 - [What changed](CHANGELOG.md)
 - [How it works on this phone](arch/arm64/boot/dts/giuliac/README.md)

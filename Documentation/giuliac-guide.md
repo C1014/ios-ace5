@@ -38,26 +38,49 @@ Apps come as decrypted IPAs of your own. This version has **no tools for downloa
 
 ## What you need
 
-- The phone with an **unlocked bootloader** and **root for the shell** (KernelSU or Magisk), and 80 GB free or more.
-- A computer with Linux (made on CachyOS, with clang 21), 16 GB of memory, 150 GB of space, and these: `git curl python3 make clang lld llvm flex bison
-  unzip xz zstd 7z imagemagick openssl`, `adb`, `fastboot`, and Rust by [rustup](https://rustup.rs) with `rustup target add aarch64-apple-ios`.
-- [theos](https://theos.dev/docs/installation-linux) with its toolchain, and `iPhoneOS16.5.sdk` from [theos/sdks](https://github.com/theos/sdks) in `theos/sdks`.
-- Apple's iOS 27.0 (24A437) for the iPhone 11: `iPhone12,1_27.0_24A437_Restore.ipsw`, and [ipsw](https://github.com/blacktop/ipsw), which opens it.
+- The phone with an **unlocked bootloader** and **root for the shell** (KernelSU or Magisk), 80 GB free or more, and a USB cable.
+- A computer with **Linux** and an Intel or AMD processor, 16 GB of memory and 90 GB of space. Made and tried on CachyOS (Arch) only; clang has to be 21 or
+  newer.
 
-## Build it (nothing is written to the phone)
+## The easy way: one command
 
 ```sh
 mkdir ace5 && cd ace5
-git clone https://github.com/C1014/ios-ace5.git            # it has to be called ios-ace5: the builds go beside it
-ln -s ~/theos theos
+git clone https://github.com/C1014/ios-ace5.git            # it has to be called ios-ace5: everything is built beside it
+ios-ace5/install.sh
+```
+
+It says what it is about to do and asks. In order:
+
+1. It looks at the computer, and offers to install what is missing.
+2. It gets the building tools, each at one version and checked: `ipsw`, Rust, theos with its toolchain and the iPhoneOS 16.5 SDK. They stay in `ace5`.
+3. It copies your phone's own files (phone in Android, read only). The phone is not needed again until step 6.
+4. It gets iOS 27.0 (24A437) for the iPhone 11 from Apple, 10.7 GB. Have it already? `ios-ace5/install.sh --ipsw FILE`
+5. It builds: 25 minutes on a fast computer with 16 cores, hours on a small one. About 60 GB are used in the end.
+6. It puts iOS on the phone, in three parts, and **asks you to type a word before each thing it writes**: iOS's system, a first start from the computer, and
+   the Recovery, which you can leave out.
+
+Stop it whenever you like and start it again: it goes on where it was. `install.sh check` only looks at the computer, `build` stops before the phone is
+written to, `phone` does only that part, `start` starts iOS from the computer. What it did is in `logs/install.log`.
+
+## By hand: build it (nothing is written to the phone)
+
+The same in single steps. It needs `git curl python3 make clang lld llvm flex bison gawk unzip xz zstd 7z imagemagick openssl`, `adb`, `fastboot`, Rust 1.99.1 by
+[rustup](https://rustup.rs) with `rustup target add aarch64-apple-ios`, [theos](https://theos.dev/docs/installation-linux) with its toolchain and
+`iPhoneOS16.5.sdk` from [theos/sdks](https://github.com/theos/sdks) in `theos/sdks`, [ipsw](https://github.com/blacktop/ipsw), and
+`iPhone12,1_27.0_24A437_Restore.ipsw`.
+
+```sh
+ln -s ~/theos theos                                        # in ace5, beside ios-ace5
 ios-ace5/tools/giuliac/pull-phone.sh phone-files          # your phone's files; phone in Android, read only
 IPSW=~/iPhone12,1_27.0_24A437_Restore.ipsw PHONE_PULL=$PWD/phone-files ios-ace5/tools/giuliac/build-all.sh
 ```
 
-It runs for a few hours the first time. When a step fails, its log is in `logs/build-NAME.log`; `STEP=NAME` goes on from it, `ONLY=NAME` does it alone.
-The Wi-Fi board data is chosen by region: `REGION=b0c` (China, PKG110) unless you say `b0i`, `b0e` or `b0a`. With the wrong one 5 GHz finds nothing.
+When a step fails, its log is in `logs/build-NAME.log`; `STEP=NAME` goes on from it, `ONLY=NAME` does it alone.
+The Wi-Fi board data is chosen by region: `REGION=b0c` (China, PKG110) unless you say `b0i`, `b0e` or `b0a` (`install.sh --region b0i`). With the wrong one
+5 GHz finds nothing.
 
-## Put it on the phone
+## By hand: put it on the phone
 
 **1. iOS's system, into Android's free space** (the phone in Android; it may restart once by itself):
 

@@ -22,7 +22,7 @@ export OBJ=$IOS/obj BOARD=giuliac HAKIOS_BOARD=giuliac SHARE=1 PATH=$HOME/.cargo
 [ -e "$WORK/theos" ] || [ -z "${THEOS:-}" ] || ln -s "$THEOS" "$WORK/theos"
 export THEOS=$WORK/theos
 OUT=$WORK/out; LOGS=$WORK/logs; mkdir -p "$OUT" "$LOGS" "$EXT" "$OBJ"
-STEPS="check links phone unpack identity wifi video turnip kernel libraries metal nativemetal small system uefi loader recovery"
+STEPS="check links phone unpack identity wifi kernel video turnip libraries metal nativemetal small system uefi loader recovery"
 
 step_check() {
 	local t missing=
@@ -53,13 +53,21 @@ step_video() { bash "$R/external/ffmpeg/build.sh"; bash "$R/external/openh264/bu
 step_turnip() { bash "$R/external/turnip/build.sh"; }
 step_kernel() { bash "$WORK/build-kernel.sh" || { tail -5 "$LOGS/kernel-build.log"; die "the kernel did not build"; }; }
 step_libraries() { bash "$WORK/prepare-ios.sh"; }
-step_metal() { bash "$R/external/metal2vulkan/build.sh"; bash "$R/darwin/userland/metal27.sh"; }
+step_metal() {
+	# (the plug-in's build writes its tests' shaders anew with this computer's clang: as they were again, or "git pull" would stop at them)
+	local made=components/metal/plugin/tests/fixtures own
+	own=$(git -C "$R" status --porcelain -- "$made" 2> /dev/null || echo unknown)
+	bash "$R/external/metal2vulkan/build.sh"; bash "$R/darwin/userland/metal27.sh"
+	[ -n "$own" ] || git -C "$R" checkout -q -- "$made"
+}
 step_nativemetal() { bash "$R/external/nativemetal/build.sh"; }
 step_small() { ONLY_SMALL=1 bash "$WORK/build-images.sh"; }
 step_system() { WORK=$IOS/image-tree FOR_STORAGE=1 WALLPAPERS=1 FACEID_V165=none LAUNCHDAEMONS=$IOS/jobs26 python3 "$R/darwin/tools/mkimage26.py" --prune "$OUT/system27.apfs"; }
 step_uefi() {
 	local mu=$WORK/Mu-Silicium pin; pin=$(awk '$1 == "Mu-Silicium" {print $3}' "$R/uefi/BASE.txt")
-	[ -d "$mu/.git" ] || { git clone -q https://github.com/Project-Silicium/Mu-Silicium.git "$mu"; git -C "$mu" checkout -q "$pin"; git -C "$mu" submodule -q update --init --recursive; }
+	[ -d "$mu/.git" ] || git clone -q https://github.com/Project-Silicium/Mu-Silicium.git "$mu"
+	# (its parts are gigabytes: gone on with after a download that broke off. What is patched already is whole)
+	[ -f "$mu/.giuliac-patched" ] || { git -C "$mu" checkout -q "$pin"; git -C "$mu" submodule -q update --init --recursive; }
 	bash "$R/uefi/build-giuliac.sh" "$mu" "$OUT/SILICIUM_UEFI.fd"
 }
 step_loader() {
