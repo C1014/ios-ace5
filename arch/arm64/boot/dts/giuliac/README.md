@@ -210,6 +210,29 @@ own for "giuliac" (pexpert/arm/pe_bootargs.c), and `bench run` refuses a line th
 fs/ramfs: a commit takes in what programs changed through mappings of files (298 files at the first look): before, those were lost at every end.
 The icons are drawn again at every start all the same (98): not found yet.
 
+## The display dark: the doze (`doze=1`, off by default, 2026-12-31)
+
+The screen never went off by itself: `noautolock=1`, from the first days, was still among the default boot arguments. It is an option for tests now.
+
+With it dark, a still phone's processors did 2.1 s of work in 12, and 85 % of that was asking: the Wi-Fi's loop, the links to the modem and the audio DSP,
+the speakers' feeder, the touch chip and the governor every 2 to 8 ms, and in backboardd the sensors' threads, seventy looks a second. Three seconds after the
+display went dark, with nothing heard and no call, they all wait for the same moments, 40 ms apart (`drivers/board/doze.c`, `hw.doze`), and the
+sensors' threads for 250 ms; the governed cores stay under 1.4 GHz. The display on, or a sound, ends it at once: 0.93 s in 12 instead of 2.17 (one start of each, looked at four minutes after it).
+
+**Off until the Wi-Fi is cleared.** In one start with it the Wi-Fi joined, lost the network twice, and then carried no frame for two minutes; in another
+all was well, as in the one without it that was watched. Too few to say. The Wi-Fi's loop and the look at its pins are left out of the doze since
+(`nw_doze=3`: with them); to be decided by several starts of each, frames counted (`nw:   data:` in the log, said at every stage now).
+
+"Off" is brightness 0, and the interface went on sending the panel its picture 120 times a second. It is a command-mode panel with a memory of its own,
+so `INTF_TEAR_AUTOREFRESH_CONFIG` is 0 while it is dark and has its old value again when it is lit (24 frames in 200 ms at once). What does
+not work: `CTL_START` for a single frame meanwhile. When it meets another update the flush stays pending (0x20003) and the interface sends nothing any
+more, autorefresh or not. So a frame drawn in the dark switches the repeating on until the pipes have taken it. `dark_scan=1`: as before.
+
+Not done: the panel's own sleep (DCS 28, 10), which needs somebody to look at the glass, and the cores' power collapse. Android's idle states here are
+`rail-pc` (PSCI 0x40000004, worth it from 7 to 8 ms), `l3-off` (0x41000044) and `llcc-off` (0x4100c344, from 10 ms); XNU here takes the retention state
+alone (0x4), as the others lose a core's registers. The watts at the plug do not show any of this: charging hides it, and the chip rests at some 49 C on the cable
+either way. What was compared is the processors' time.
+
 ## Stability (2026-12-28), beside the Xiaomi 17 Pro Max
 
 - `vbat=1` (the kernel's default here): board/vbat_sm8650.c, the battery's voltage from the PMK8550's converter and whether the cable is in; the level is an

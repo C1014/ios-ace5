@@ -93,6 +93,7 @@
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
+#include <kern/thread_call.h>
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <mach/vm_param.h>
@@ -4412,6 +4413,9 @@ static struct {
 	vm_offset_t mdp;
 	uint32_t phys[FLIP_BUFFERS];
 	bool on;
+	volatile bool resting;                  /* the display is dark: the interface sends nothing by itself */
+	bool stopped;                           /* ... and does so now (not while a frame drawn in the dark is on its way) */
+	uint32_t stops, repeating;              /* ... and what its autorefresh register had */
 	bool ten_known, ten[FLIP_BUFFERS];      /* fb_ten=1: which buffers hold ten bits a colour */
 } flip;
 /*
@@ -4462,8 +4466,14 @@ hakios_flip_taken(uint32_t buffer)
 	return rd(flip.mdp + 0x40a4) == flip.phys[buffer] && rd(flip.mdp + 0x60a4) == flip.phys[buffer];
 }
 
-void
-hakios_flip_to(uint32_t buffer)
+#define TEAR_AUTOREFRESH        0x2b4
+
+static LCK_GRP_DECLARE(flip_group, "hakios.flip");
+static LCK_SPIN_DECLARE(flip_lock, &flip_group);
+static thread_call_t flip_stop_call;
+
+static void
+flip_tell(uint32_t buffer)
 {
 	__asm__ volatile ("dsb sy" ::: "memory");       /* (the picture first) */
 	wr(flip.mdp + 0x4014, flip.phys[buffer]);
@@ -4477,6 +4487,130 @@ hakios_flip_to(uint32_t buffer)
 	__asm__ volatile ("dsb sy" ::: "memory");
 	/* (bit 29: a colour not taken yet, board/backlight.c hakios_display_colour()) */
 	wr(flip.mdp + FLIP_CTL0_FLUSH, 1u << 0 | 1u << 1 | 1u << 17 | (rd(flip.mdp + FLIP_CTL0_FLUSH) & 1u << 29));
+}
+
+void
+hakios_flip_to(uint32_t buffer)
+{
+	boolean_t were = ml_set_interrupts_enabled(FALSE);
+
+	lck_spin_lock(&flip_lock);
+	flip_tell(buffer);
+	if (flip.resting && flip.stopped) {
+		flip.stopped = false;           /* (a dark display is drawn to: sent as ever until this is taken, flip_stop()) */
+		wr(disp_intf.base + TEAR_AUTOREFRESH, flip.repeating);
+	}
+	lck_spin_unlock(&flip_lock);
+	(void)ml_set_interrupts_enabled(were);
+	if (flip.resting) {
+		uint64_t deadline;
+
+		clock_interval_to_deadline(100, NSEC_PER_MSEC, &deadline);
+		(void)thread_call_enter_delayed(flip_stop_call, deadline);
+	}
+}
+
+/*
+ * (12-31) A dark display was still sent its picture 120 times a second, read from the memory each time: "off" is brightness 0 here. The panel
+ * is one with a memory of its own (command mode) and keeps what it was sent. So while it is dark the interface's own repeating
+ * (INTF_TEAR_AUTOREFRESH_CONFIG) is off, and on again when it is lit. Tried on the phone: 0 frames in 200 ms with it off, 24 as soon as the
+ * register has again what it had. (Linux lets go of the panel's TE around it, dpu_hw_intf_disable_autorefresh(); here that is not needed.)
+ * What is drawn in the dark all the same: the repeating goes on with the flip and is off again 100 ms later, but only once the pipes have
+ * taken it: an update waiting while it stops (or a CTL_START for that one frame, tried first) leaves the interface sending nothing, for
+ * good. When no frame follows on being lit, that is said and it is never done again in this run.
+ * dark_scan=1: the dark panel is sent its picture all along, as before (default 0)
+ */
+
+/* the frames sent in MS; ~0: the registers are not to be read */
+static uint32_t
+flip_frames(uint32_t ms)
+{
+	uint32_t f0, f1, line;
+
+	if (!hakios_display_scan(&f0, &line)) {
+		return ~0u;
+	}
+	sleep_ms(ms);
+	return hakios_display_scan(&f1, &line) ? f1 - f0 : ~0u;
+}
+
+static void
+flip_stop(__unused thread_call_param_t a, __unused thread_call_param_t b)
+{
+	boolean_t were = ml_set_interrupts_enabled(FALSE);
+	bool waiting;
+
+	lck_spin_lock(&flip_lock);
+	waiting = flip.resting && !flip.stopped;
+	if (waiting && rd(flip.mdp + FLIP_CTL0_FLUSH) == 0) {
+		wr(disp_intf.base + TEAR_AUTOREFRESH, 0);
+		flip.stopped = true;
+		flip.stops++;
+		waiting = false;
+	}
+	lck_spin_unlock(&flip_lock);
+	(void)ml_set_interrupts_enabled(were);
+	if (waiting) {
+		uint64_t deadline;
+
+		clock_interval_to_deadline(20, NSEC_PER_MSEC, &deadline);
+		(void)thread_call_enter_delayed(flip_stop_call, deadline);
+	}
+}
+
+/* from board/backlight.c's thread: the display is dark now, or about to be lit */
+void hakios_display_rest(bool rest);
+void
+hakios_display_rest(bool rest)
+{
+	static uint32_t never = ~0u, times;
+	uint32_t sent, line, frame;
+	boolean_t were;
+
+	if (never == ~0u) {
+		never = 0;
+		(void)PE_parse_boot_argn("dark_scan", &never, sizeof(never));
+		flip_stop_call = thread_call_allocate(flip_stop, NULL);
+		never |= flip_stop_call == NULL;
+	}
+	if (!flip.on || rest == flip.resting || (rest && never != 0) || !hakios_display_scan(&frame, &line)) {
+		return;
+	}
+	if (rest) {
+		flip.repeating = rd(disp_intf.base + TEAR_AUTOREFRESH);
+		if (!(flip.repeating >> 31)) {
+			return;
+		}
+		flip.stopped = false;
+		flip.stops = 0;
+		__asm__ volatile ("dmb ish" ::: "memory");
+		flip.resting = true;
+		flip_stop(NULL, NULL);
+		if (times++ < 5) {
+			sent = flip_frames(200);
+			printf("display: dark: the panel is sent nothing more (%d frames in 200 ms, autorefresh %#x before)\n", (int)sent, flip.repeating);
+		}
+		return;
+	}
+	were = ml_set_interrupts_enabled(FALSE);
+	lck_spin_lock(&flip_lock);
+	flip.resting = false;
+	flip.stopped = false;
+	wr(disp_intf.base + TEAR_AUTOREFRESH, flip.repeating);
+	lck_spin_unlock(&flip_lock);
+	(void)ml_set_interrupts_enabled(were);
+	(void)thread_call_cancel(flip_stop_call);
+	sent = flip_frames(20);
+	for (uint32_t tries = 0; tries < 4 && sent == 0; tries++) {
+		sent = flip_frames(20);
+	}
+	if (sent == 0) {
+		never = 1;
+		printf("display: LIT AGAIN, BUT NO FRAMES: autorefresh %#x, flush %#x; not stopped any more in this run\n",
+		    rd(disp_intf.base + TEAR_AUTOREFRESH), rd(flip.mdp + FLIP_CTL0_FLUSH));
+	} else if (times <= 20) {
+		printf("display: lit again: %d frames in 20 ms (stopped %u times while it was dark)\n", (int)sent, flip.stops);
+	}
 }
 
 static uint32_t
@@ -4606,8 +4740,11 @@ void
 hakios_flip_quiesce(void)
 {
 	if (flip.on && !(rd(dispcc.base + DISPCC_MDSS_AHB_CBCR) & CBCR_OFF)) {
+		if (flip.resting) {
+			wr(disp_intf.base + TEAR_AUTOREFRESH, flip.repeating);    /* (interrupts may be off: no waiting) */
+		}
 		flip.ten[0] = false;            /* (who draws there next knows eight bits alone) */
-		hakios_flip_to(0);
+		flip_tell(0);
 	}
 }
 

@@ -19,6 +19,15 @@ hakios_flip_quiesce(void)
 {
 }
 
+/* (board/adreno.c) whether the interface sends the panel nothing, as last asked for */
+static int display_rests;
+void hakios_display_rest(bool rest);
+void
+hakios_display_rest(bool rest)
+{
+	display_rests = rest;
+}
+
 extern char log_text[];
 
 /* ---- the hardware's model ----------------------------------------------------------------------- */

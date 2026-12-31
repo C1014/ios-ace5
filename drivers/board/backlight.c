@@ -250,6 +250,7 @@ static vm_offset_t dsi, gcc, dispcc;
 #define HAKIOS_MMIO_SYNC
 #include "mmio.h"
 #include "time.h"
+#include "doze.h"
 
 /*
  * May the DSI controller's registers be touched now? The display block powered, the bus clock of its
@@ -1484,6 +1485,8 @@ apply_dark(void)
 
 #define TICK_MS         50
 
+extern void hakios_display_rest(bool rest);      /* board/adreno.c: a dark panel is sent nothing */
+
 static void
 bl_thread(__unused void *argument, __unused wait_result_t result)
 {
@@ -1506,6 +1509,9 @@ bl_thread(__unused void *argument, __unused wait_result_t result)
 			/* dark once the panel was told; until then tried again every tick (no use once broken) */
 			if (!dark) {
 				dark = apply_dark();
+				if (dark && power == 0) {
+					hakios_display_rest(true);
+				}
 			}
 			behind = true;                  /* lit again at once, where it was, when it is switched on */
 			if (dark || broken) {
@@ -1521,6 +1527,7 @@ bl_thread(__unused void *argument, __unused wait_result_t result)
 			continue;
 		}
 		dark = false;
+		hakios_display_rest(false);
 
 		if (by_hand) {
 			target = want;
@@ -1698,6 +1705,7 @@ sysctl_level SYSCTL_HANDLER_ARGS
 		automatic = value;
 	} else if (arg1 == &power) {
 		power = value > 2 ? 1 : value;
+		hakios_doze_display(power == 0);
 	} else if (arg1 == &ambient_mlx) {
 		ambient_mlx = value;
 		ambient_source = "virtual";

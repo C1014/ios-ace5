@@ -37,6 +37,7 @@
 extern void HakiosWLANStart(const char *interface, const uint8_t *address);  /* iokit/Kernel/BoardWLAN.cpp */
 #include "awdl_link.h"                  /* (AirDrop) awdl0 */
 #include "log.h"
+#include "doze.h"
 
 static LCK_GRP_DECLARE(net_lck_grp, "hakios-net");
 
@@ -333,7 +334,11 @@ net_thread(void *parameter, __unused wait_result_t result)
 		 * and 2 ms between askings held a stream from the machine to a few MB a second. Quiet: every
 		 * 2 ms, then (after 100 empty askings) every 10.
 		 */
-		delay_for_interval(quiet == 0 ? 200 : quiet < 100 ? 2000 : 10000, NSEC_PER_USEC);
+		if (quiet >= 100) {
+			hakios_doze_sleep(10);
+		} else {
+			delay_for_interval(quiet == 0 ? 200 : 2000, NSEC_PER_USEC);
+		}
 	}
 }
 

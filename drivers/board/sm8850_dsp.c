@@ -106,6 +106,7 @@
 #include <sys/board/audio.h>
 #include <sys/board/input.h>
 #include "board.h"
+#include "doze.h"
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
@@ -3781,10 +3782,11 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 	(void)PE_parse_boot_argn("link_idle_us", &link_idle_us, sizeof(link_idle_us));
 	while (link_wanted) {
 		/* (12-07) every millisecond while busy, every link_idle_us when quiet, woken by a sender either way */
-		if (idle < LINK_IDLE_ROUNDS || link_idle_us <= 1000 || link_kick != kicked) {
+		/* (doze.c: the sensor hub's readings, many a second, are no reason to look every millisecond with the display dark) */
+		if ((idle < LINK_IDLE_ROUNDS && !hakios_dozing()) || link_idle_us <= 1000 || link_kick != kicked) {
 			sleep_us(1000);
 		} else {
-			assert_wait_timeout((event_t)&link_kick, THREAD_UNINT, link_idle_us, NSEC_PER_USEC);
+			assert_wait_timeout((event_t)&link_kick, THREAD_UNINT, hakios_doze_wait_us(link_idle_us), NSEC_PER_USEC);
 			if (link_kick == kicked) {
 				(void)thread_block(THREAD_CONTINUE_NULL);
 			} else {
@@ -3798,8 +3800,8 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 		rang = doorbell.glink + doorbell.smp2p;
 		doorbells();
-		if (doorbell.glink + doorbell.smp2p != rang) {
-			idle = 0;
+		if (doorbell.glink + doorbell.smp2p != rang && !giuliac) {
+			idle = 0;               /* (giuliac: what it rang for is taken below, and says whether more is in a hurry) */
 		}
 		if (dsp_words(&words) && memcmp(&words, &last, sizeof(words)) != 0) {
 			idle = 0;
@@ -3830,7 +3832,8 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 			if (packet == NULL) {
 				break;
 			}
-			idle = 0;
+			/* (12-31: not for the sensor hub's readings, many a second and none in a hurry: they alone held this at every millisecond) */
+			idle = giuliac && from == CHANNEL_QRTR ? idle : 0;
 			if (from == CHANNEL_QRTR) {
 				qrtr_input(packet->data, packet->length);
 			} else if (from == CHANNEL_PMIC) {
@@ -5314,6 +5317,7 @@ spk_sink(const int16_t *frames, uint32_t count)
 	}
 	spk_in.burst_frames += count;
 	spk_last_write_us = now;
+	hakios_doze_heard();
 	if (sound) {
 		spk_last_sound_us = now;
 	}
@@ -5534,7 +5538,13 @@ spk_amp_thread(__unused void *parameter, __unused wait_result_t result)
 			__asm__ volatile ("dmb ish" ::: "memory");
 			spk_amp.done = asked;
 		} else {
-			sleep_ms(2);
+			/* (12-31: it looked every 2 ms for ever) woken when it is asked something, spk_amp_ask() */
+			assert_wait_timeout((event_t)&spk_amp.asked, THREAD_UNINT, 100, NSEC_PER_MSEC);
+			if (spk_amp.asked != asked || spk_amp.quit) {
+				clear_wait(current_thread(), THREAD_AWAKENED);
+			} else {
+				(void)thread_block(THREAD_CONTINUE_NULL);
+			}
 		}
 	}
 	spk_amp.runs = false;
@@ -5555,6 +5565,7 @@ spk_amp_ask(uint32_t what, int32_t volume, bool prepare)
 		spk_amp.done = spk_amp.asked + 1;
 	}
 	spk_amp.asked++;
+	thread_wakeup((event_t)&spk_amp.asked);
 }
 
 static void
@@ -5729,7 +5740,8 @@ spk_thread(__unused void *parameter, __unused wait_result_t result)
 			spk_amp_ask(SPK_AMP_VOLUME, -(int32_t)MIN(below + extra, 800u), false);
 			busy = true;
 		}
-		sleep_ms(2);
+		/* (12-31) nothing plays and the amplifiers are off: the DSP has 60 ms of silence and more, a look every 8 ms will do */
+		hakios_doze_sleep(on || busy || now_us() - spk_last_write_us < SPK_STRETCH_US ? 2 : 8);
 		{
 			/* how long the feeder stood still between two looks (2 ms asked): over 60 ms the DSP runs out */
 			uint64_t pause = now_us() - now;
@@ -5959,6 +5971,7 @@ rec_ring_put(const int16_t *stereo)
 		rec_ring[(at + i) % REC_RING_FRAMES] = stereo[2 * i];
 	}
 	__atomic_store_n(&rec_ring_written, at + 960, __ATOMIC_RELEASE);
+	hakios_doze_heard();
 }
 
 static int
@@ -7074,6 +7087,9 @@ mic_ios_thread(__unused void *parameter, __unused wait_result_t result)
 		uint64_t began;
 
 		if (!rec_ios_wants || voice_wanted || voice_active) {
+			if (voice_wanted || voice_active) {
+				hakios_doze_heard();
+			}
 			sleep_ms(20);
 			continue;
 		}
@@ -7617,6 +7633,7 @@ voice_graphs(uint32_t src_port)
 			}
 			tell("adsp: voice: the call's sound is now on the %s\n", on_speaker ? "LOUDSPEAKER (top + bottom)" : "earpiece");
 		}
+		hakios_doze_heard();
 		sleep_ms(20);
 	}
 down:

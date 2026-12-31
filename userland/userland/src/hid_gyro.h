@@ -68,7 +68,7 @@ gyro_kernel_sample(struct gyro_sample *s)
 	unsigned long long time;
 	int mg[3];
 
-	if (sysctlbyname("hw.sensors.sample", text, &size, NULL, 0) != 0) {
+	if (kernel_value("hw.sensors.sample", text, &size) != 0) {
 		return false;
 	}
 	text[size < sizeof(text) ? size : sizeof(text) - 1] = '\0';
@@ -176,7 +176,7 @@ gyro_thread(void *client)
 				failed = true;
 			}
 		}
-		usleep(MOTION_LOOK_MS * 1000);
+		usleep(look_wait(MOTION_LOOK_MS));
 	}
 	say("hakios: gyro: the kernel no longer gives the gyroscope's rates (%u sent): the service falls silent\n", sent);
 	return NULL;

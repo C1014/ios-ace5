@@ -160,6 +160,36 @@ static struct {
 } kernel_sample;
 static void client_asks(long long interval);
 
+/*
+ * A name's number, kept by hid_orientation.h's kernel_value(): here its place in a list, and sysctl() by it is sysctlbyname() by the name. How
+ * often a name was looked up is counted: once each.
+ */
+static const char *numbered[32];
+static unsigned numbered_n, named_n;
+static int sysctlbyname(const char *n, void *o, size_t *s, void *i, size_t is);
+
+static int
+sysctlnametomib(const char *n, int *number, size_t *depth)
+{
+	if (numbered_n >= 32 || *depth < 2) {
+		errno = ENOMEM;
+		return -1;
+	}
+	numbered[numbered_n] = n;
+	number[0] = 6;
+	number[1] = (int)numbered_n++;
+	*depth = 2;
+	return 0;
+}
+
+static int
+sysctl(const int *number, unsigned depth, void *o, size_t *s, void *i, size_t is)
+{
+	(void)depth;
+	named_n++;
+	return sysctlbyname(numbered[number[1]], o, s, i, is);
+}
+
 static int
 sysctlbyname(const char *n, void *o, size_t *s, void *i, size_t is)
 {

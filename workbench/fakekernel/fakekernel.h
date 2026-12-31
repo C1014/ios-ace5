@@ -140,6 +140,7 @@ int kauth_cred_issuser(kauth_cred_t cred);              /* 1 for root */
 
 void assert_wait(void *event, int interruptible);
 void assert_wait_timeout(void *event, int interruptible, uint32_t interval, uint64_t scale);
+void assert_wait_deadline(void *event, int interruptible, uint64_t deadline);
 wait_result_t thread_block(thread_continue_t continuation);
 void thread_wakeup(void *event);
 kern_return_t kernel_thread_start(thread_continue_t fn, void *arg, thread_t *thread);

@@ -313,9 +313,9 @@ cputop_thread(void *arg __unused, wait_result_t w __unused)
 		cputop_was_count = cputop_now_count;
 		{
 			/* (popsicle, 2026-11-25, r4-perf) and kernel_task's own: which of its threads, by name */
-			char threads[150];
+			char threads[480];
 
-			hakios_kernel_threads_top(threads, sizeof(threads), 5);
+			hakios_kernel_threads_top(threads, sizeof(threads), 14);
 			hakios_tl("cputop: kernel_task's threads, ms:%s\n", threads);
 		}
 		{

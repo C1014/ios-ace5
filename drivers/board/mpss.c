@@ -82,6 +82,7 @@
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 #include <sys/board/input.h>
 #include "board.h"
+#include "doze.h"
 #include "cache.h"
 #include <sys/board/ipa.h>
 #include <sys/board/nas.h>
@@ -4268,7 +4269,7 @@ link_thread(__unused void *parameter, __unused wait_result_t result)
 		if (idle < LINK_IDLE_ROUNDS || link_idle_us <= 1000 || link_kick != kicked) {
 			sleep_us(1000);
 		} else {
-			assert_wait_timeout((event_t)&link_kick, THREAD_UNINT, link_idle_us, NSEC_PER_USEC);
+			assert_wait_timeout((event_t)&link_kick, THREAD_UNINT, hakios_doze_wait_us(link_idle_us), NSEC_PER_USEC);
 			if (link_kick == kicked) {
 				(void)thread_block(THREAD_CONTINUE_NULL);
 			} else {

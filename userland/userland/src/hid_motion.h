@@ -126,7 +126,7 @@ motion_kernel_sample(struct motion_sample *s)
 	size_t size = sizeof(text) - 1;
 	unsigned long long time;
 
-	if (sysctlbyname("hw.sensors.sample", text, &size, NULL, 0) != 0) {
+	if (kernel_value("hw.sensors.sample", text, &size) != 0) {
 		return false;
 	}
 	text[size < sizeof(text) ? size : sizeof(text) - 1] = '\0';
@@ -226,7 +226,7 @@ motion_thread(void *client)
 				failed = true;
 			}
 		}
-		usleep(MOTION_LOOK_MS * 1000);
+		usleep(look_wait(MOTION_LOOK_MS));
 	}
 	say("hakios: motion: the kernel no longer gives the samples (%u sent): the service falls silent\n", sent);
 	return NULL;

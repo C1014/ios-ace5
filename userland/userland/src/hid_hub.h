@@ -32,6 +32,7 @@
 
 #include "light_colour.h"
 
+#define HUB_DOZE_MS             100
 #define HUB_LOOK_MS             40      /* how often the kernel's numbers are looked at (the compass's pace) */
 #define HUB_LIGHT_AGAIN_MS      2000
 #define HUB_PROX_AGAIN_MS       5000
@@ -103,7 +104,7 @@ hub_kernel_text(const char *name, char *text, size_t size)
 {
 	size_t got = size - 1;
 
-	if (sysctlbyname(name, text, &got, NULL, 0) != 0) {
+	if (kernel_value(name, text, &got) != 0) {
 		return false;
 	}
 	text[got < size ? got : size - 1] = '\0';
@@ -214,6 +215,11 @@ hub_thread(__unused void *arg)
 			pressure_at = now;
 		}
 		usleep(HUB_LOOK_MS * 1000);
+		/* (the phone dozes: only whether it was raised, ten times a second; the light, the compass and the rest when it is over) */
+		while (orientation_kernel_number("hw.doze") == 1) {
+			hub_raise_to_wake(&wakes_seen);
+			usleep(HUB_DOZE_MS * 1000);
+		}
 	}
 	return NULL;
 }

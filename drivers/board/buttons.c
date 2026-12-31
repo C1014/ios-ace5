@@ -82,6 +82,7 @@ HAKIOS_DEFINE_SAY(true)
 static vm_offset_t tlmm;
 #define HAKIOS_TLMM tlmm
 #include "tlmm.h"
+#include "doze.h"
 static unsigned volume_up_tlmm;
 
 static struct hakios_spmi arb;
@@ -660,7 +661,7 @@ buttons_thread(void *parameter, __unused wait_result_t result)
 			}
 			break;
 		}
-		delay_for_interval(POLL_MS, NSEC_PER_MSEC);
+		hakios_doze_sleep(POLL_MS);
 	}
 out:
 	if (steps < 5) {

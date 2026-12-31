@@ -1047,3 +1047,22 @@ set_as_root(const char *name, int32_t value)
 		*(volatile int32_t *)oid->arg1 = value;
 	}
 }
+
+void
+assert_wait_deadline(void *event, int interruptible, uint64_t deadline)
+{
+	uint64_t now = mach_absolute_time();
+
+	assert_wait_timeout(event, interruptible, deadline > now ? (uint32_t)((deadline - now) / 1000) : 0, 1000);
+}
+
+/*
+ * The doze (drivers/board/doze.c) for the drivers that ask it: the phone never does, and their waits are what they were. doze_test.c has the
+ * real one in place of these.
+ */
+__attribute__((weak)) void hakios_doze_display(bool dark) { (void)dark; }
+__attribute__((weak)) void hakios_doze_heard(void) { }
+__attribute__((weak)) bool hakios_dozing(void) { return false; }
+__attribute__((weak)) void hakios_doze_sleep(uint32_t ms) { delay_for_interval(ms, 1000000); }
+__attribute__((weak)) uint32_t hakios_doze_wait_us(uint32_t us) { return us; }
+__attribute__((weak)) uint32_t hakios_doze_mhz(void) { return 0; }

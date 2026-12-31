@@ -45,6 +45,7 @@
 #include "cache.h"
 #include "kernel.h"          /* (ml_io_map_unmappable, kvtophys: as XNU defines them) */
 #include "log.h"
+#include "doze.h"
 
 /*
  * (12377) every boot-arg of this file through hakios_nw_bootarg() (the end of this file): nw=1 stands for the set 16.5's
@@ -794,6 +795,9 @@ nw_bw_service(void)
 	    (status >> 20) & 0x3f, word, nw_bwq_lost ? " (an earlier one was replaced)" : "");
 }
 
+/* boot-arg nw_doze=BITS: what of the Wi-Fi waits as long as the rest while the phone dozes (doze.c): 1 its loop, 2 the look at its pins */
+static TUNABLE(uint32_t, nw_doze, "nw_doze", 0);
+
 static void
 nw_pin_thread(void *arg, wait_result_t w)
 {
@@ -920,7 +924,13 @@ nw_pin_thread(void *arg, wait_result_t w)
 			last = m;
 			nw_pins_now = m;
 		}
-		delay_for_interval(b_now_ms() < quick_until || nw_bwq_pending ? 1 : calm_ms, NSEC_PER_MSEC);
+		if (nw_bwq_pending) {
+			delay_for_interval(1, NSEC_PER_MSEC);
+		} else if (nw_doze & 2) {
+			hakios_doze_sleep(b_now_ms() < quick_until ? 1 : calm_ms);
+		} else {
+			delay_for_interval(b_now_ms() < quick_until ? 1 : calm_ms, NSEC_PER_MSEC);
+		}
 	}
 }
 
@@ -3449,7 +3459,13 @@ hakios_nw_start(void)
 			if (quiet_ms == 0) {
 				quiet_ms = MIN(MAX(nw_arg_early("nw_quiet_ms", 5), 2u), 20u);
 			}
-			delay_for_interval(quiet >= 500 && nw_wifi_stats.stage >= 4 ? quiet_ms : 2, NSEC_PER_MSEC);
+			if ((nw_doze & 1) && quiet >= (hakios_dozing() ? 25u : 500u) && nw_wifi_stats.stage >= 4) {
+				hakios_doze_sleep(quiet_ms);    /* (doze.c: a dark, still phone looks less often) */
+			} else if (quiet >= 500 && nw_wifi_stats.stage >= 4) {
+				delay_for_interval(quiet_ms, NSEC_PER_MSEC);
+			} else {
+				delay_for_interval(2, NSEC_PER_MSEC);
+			}
 			quiet++;
 		} else {
 			quiet = 0;
@@ -3610,7 +3626,8 @@ hakios_nw_start(void)
 						nw_note("nw:   rings %s\n", rs);
 					}
 				}
-				if (nw_wifi_stats.stage >= 7) {
+				/* (12-31: or anything was sent: a scan leaves the stage at 6 for good, joined or not) */
+				if (nw_wifi_stats.stage >= 7 || nw_tx_taken != 0) {
 					static char why[200];
 
 					why[0] = 0;

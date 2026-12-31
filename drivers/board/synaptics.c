@@ -34,6 +34,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/board/input.h>
 #include "board.h"
+#include "doze.h"
 #include "log.h"          /* (iOS 27 track) the loader's log at once: the kernel's ring is overwritten */
 #include <sys/systm.h>
 #include <vm/vm_kern.h>
@@ -1601,7 +1602,7 @@ touch_thread(__unused void *arg, __unused wait_result_t wr)
 			}
 		}
 		if (gpio_get(PIN_INT)) {
-			sleep_ms(2);
+			hakios_doze_sleep(2);
 			continue;
 		}
 		code = tcm_read(&len);

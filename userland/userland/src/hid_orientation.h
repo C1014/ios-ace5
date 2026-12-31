@@ -110,6 +110,43 @@ typedef IOHIDEventRef (*orientation_vendor_fn)(CFAllocatorRef allocator, uint64_
 static orientation_event_fn orientation_event_create;
 static orientation_vendor_fn orientation_vendor_create;
 
+/*
+ * sysctlbyname(), for names that are asked for again and again (NAME: a string constant, known by its address): the kernel looks a name up
+ * by comparing it with one after another, and the sensors' threads ask some three hundred times a second. Its number is kept instead.
+ */
+#define KEPT_NAMES              24
+#define KEPT_DEPTH              8
+
+static int
+kernel_value(const char *name, void *value, size_t *size)
+{
+	static struct {
+		const char *name;
+		int number[KEPT_DEPTH];
+		size_t depth;
+	} kept[KEPT_NAMES];
+	static unsigned count;
+	static pthread_mutex_t adding = PTHREAD_MUTEX_INITIALIZER;
+	unsigned n = __atomic_load_n(&count, __ATOMIC_ACQUIRE);
+
+	for (unsigned i = 0; i < n; i++) {
+		if (kept[i].name == name) {
+			return sysctl(kept[i].number, (u_int)kept[i].depth, value, size, NULL, 0);
+		}
+	}
+	pthread_mutex_lock(&adding);
+	n = count;
+	if (n < KEPT_NAMES) {
+		kept[n].depth = KEPT_DEPTH;
+		if (sysctlnametomib(name, kept[n].number, &kept[n].depth) == 0) {
+			kept[n].name = name;    /* (two threads at once: there twice, no harm) */
+			__atomic_store_n(&count, n + 1, __ATOMIC_RELEASE);
+		}
+	}
+	pthread_mutex_unlock(&adding);
+	return sysctlbyname(name, value, size, NULL, 0);
+}
+
 /* A number the kernel says (an int sysctl), or -1 when it says none. */
 static int
 orientation_kernel_number(const char *name)
@@ -117,7 +154,7 @@ orientation_kernel_number(const char *name)
 	int value = 0;
 	size_t size = sizeof(value);
 
-	if (sysctlbyname(name, &value, &size, NULL, 0) != 0 || size != sizeof(value)) {
+	if (kernel_value(name, &value, &size) != 0 || size != sizeof(value)) {
 		return -1;
 	}
 	return value;
@@ -211,6 +248,18 @@ orientation_service_make(IOHIDEventSystemClientRef client)
  * The orientation's own thread: waits for the kernel to say it follows the orientation for Darwin, makes the service,
  * then looks every ORIENTATION_LOOK_MS until the kernel says it no longer does.
  */
+/*
+ * How long to wait before the kernel's numbers are looked at again: MS, or a quarter of a second while the phone dozes (hw.doze,
+ * drivers/board/doze.c: the display dark, nothing heard). A still phone in the dark was asked for its numbers seventy times a second.
+ */
+#define DOZE_LOOK_MS            250
+
+static useconds_t
+look_wait(unsigned ms)
+{
+	return (orientation_kernel_number("hw.doze") == 1 && ms < DOZE_LOOK_MS ? DOZE_LOOK_MS : ms) * 1000;
+}
+
 static void *
 orientation_thread(void *client)
 {
@@ -244,7 +293,7 @@ orientation_thread(void *client)
 	}
 	while (orientation_kernel_number("hw.sensors.hid") == 1) {
 		orientation_look(service, &feed, orientation_now_ms());
-		usleep(ORIENTATION_LOOK_MS * 1000);
+		usleep(look_wait(ORIENTATION_LOOK_MS));
 	}
 	say("hakios: orientation: the kernel no longer follows the orientation: what was said last stands\n");
 	return NULL;

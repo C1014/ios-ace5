@@ -33,6 +33,7 @@
 #include "log.h"
 #include "mmio.h"
 #include "time.h"
+#include "doze.h"
 
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);   /* the kernel's log beside the console (input.c) */
 
@@ -617,6 +618,9 @@ gov_look(const uint32_t *busy)
 			down = hakios_thermal_guard() * GOV_HELD;
 			g->held = g->top > down ? g->top - down : 0;
 			g->held = MAX(g->held, MIN(GOV_HELD_LEAST, g->top));
+			/* (doze.c) with the display dark what runs is nobody's hurry, and the last few hundred MHz cost the most */
+			for (uint32_t mhz = hakios_doze_mhz(); mhz != 0 && g->held > 0 && g->khz[g->held] > mhz * 1000; g->held--) {
+			}
 			if (g->row > g->held) {
 				gov_set(g, g->held);
 			}
@@ -786,7 +790,7 @@ park_thread(void *arg __unused, wait_result_t wr __unused)
 		uint64_t now, least = 100;
 		uint32_t busy_of[32] = { 0 };
 
-		delay_for_interval(PARK_MS, NSEC_PER_MSEC);
+		hakios_doze_sleep(PARK_MS);
 		now = mach_absolute_time();
 		for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS && i < 32; i++) {
 			uint64_t idle = 0, busy;
