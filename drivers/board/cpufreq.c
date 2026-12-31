@@ -478,6 +478,111 @@ static struct gov_group {
 } gov[CPUFREQ_GROUPS];
 static bool gov_on;
 /*
+ * (giuliac, 12-31) What the cores use, reckoned: for each look, each core's share of it busy, times what Android's own table says of a core of its
+ * kind (live.dts, dynamic-power-coefficient: 238 for the five A720, 588 for the X4), times the row's speed, times the square of the row's
+ * voltage (EPSS keeps it beside the speeds, 0x200, in mV; Linux's reg_volt_lut). No leakage, and none of the rest of the chip: a number to compare one
+ * way of choosing speeds with another by, which neither the heat nor the plug gives (the battery charges over both).
+ *
+ * cpu_ab=SECONDS (tests, 0: off): the ways in ab_ways[] in turn, so many seconds each, round and round in one run: the same apps, the same
+ * hands, the same warmth. What each used and how its frames came is said after every round ("ab: ...", all since the start).
+ */
+#define EPSS_VOLT               0x200
+static const uint32_t giuliac_coefficient[CPUFREQ_GROUPS] = { 100, 238, 238, 588 };     /* (the groups in soc.dtsi's order) */
+static uint32_t row_mw[CPUFREQ_GROUPS][GOV_ROWS];       /* a core busy at that row */
+static uint64_t used_uj[CPUFREQ_GROUPS];                /* since the last line in the log */
+static TUNABLE(uint32_t, cpu_ab, "cpu_ab", 0);
+extern void hakios_fast_cores_name(uint32_t named);
+static const struct ab_way {
+	const char *name;
+	uint32_t boost, boost_ms;       /* MHz and for how long after a touch, all groups but the prime's ... */
+	uint32_t prime_boost;           /* ... and the prime's (0: by its load alone) */
+	uint32_t prime_most;            /* MHz; 0: no limit of its own */
+	uint32_t fast;                  /* the cores the programs' own work goes to first, as fast_cores= */
+	uint32_t burst;                 /* MHz: no faster in the first burst_looks looks (8 ms) in which a core has all it can do; 0: at once */
+	uint32_t burst_looks;
+	uint32_t heavy;                 /* MHz: the prime's most, and the programs' work there first, while one core has nearly all it can do; 0: never */
+} ab_ways[] = {
+	{ "as it was", 2900, 700, 2900, 0, 0x80, 0, 0, 0 },
+	{ "new", 2300, 700, 0, 2500, 0x1c, 2300, 4, 0 },
+	{ "new, heavy 3200", 2300, 700, 0, 2500, 0x1c, 2300, 4, 3200 },
+	{ "new, heavy 2700", 2300, 700, 0, 2500, 0x1c, 2300, 4, 2700 },
+};
+/*
+ * (12-31) The way in force without cpu_ab. A program's work comes in bursts of a few milliseconds, each of which had the governor go to the top row at
+ * once, where the voltage is the highest: 212 pJ a cycle at 2.9 GHz for an A720, 157 at 2.3, 124 at 1.8 (the X4: 493, 376, 301). So
+ * cpu_burst=MHZ: a core that has all it can do gets no more than that for its first cpu_burst_ms (32), and the top after it, for what takes
+ * long (a program that starts). cpu_prime=MHZ: the most for the prime core's group, which no touch raises then: for spare_cores=, what the others have no
+ * room for. 0 (the default) is as before, for each.
+ */
+static TUNABLE(uint32_t, cpu_burst, "cpu_burst", 0);
+static TUNABLE(uint32_t, cpu_burst_ms, "cpu_burst_ms", 32);
+static TUNABLE(uint32_t, cpu_prime, "cpu_prime", 0);
+/*
+ * cpu_heavy=MHZ (0: never): there are programs whose main thread is busy all the time they are scrolled (Calendar: 98 % of a core), and on an A720 they
+ * draw 78 frames a second for 104 on the X4. So once one core of the others has had HEAVY_IN % of all it can do, over some HEAVY_LOOKS looks, the
+ * programs' work goes to the prime core first and that runs up to MHZ; until the busiest core has been under HEAVY_OUT % for as long, twice.
+ */
+static TUNABLE(uint32_t, cpu_heavy, "cpu_heavy", 0);
+#define HEAVY_LOOKS             16      /* 128 ms */
+#define HEAVY_IN                80
+#define HEAVY_OUT               50
+static uint32_t heavy_load;             /* of the busiest core, in 1/256 %, smoothed */
+static uint32_t heavy_calm, heavy_times;
+static bool heavy_now;
+static uint32_t heavy_named;            /* the cores last named to the scheduler */
+
+static void
+heavy_look(const uint32_t *busy, const struct ab_way *way, uint32_t fast)
+{
+	uint32_t most = 0, named = fast;
+
+	for (uint32_t d = 1; d < CPUFREQ_GROUPS; d++) {
+		for (unsigned int i = 0; i < 32; i++) {
+			if (((gov[d].cores >> i) & 1) && (d != 3 || heavy_now)) {
+				most = MAX(most, busy[i]);
+			}
+		}
+	}
+	heavy_load += ((int32_t)(most * 256) - (int32_t)heavy_load) / HEAVY_LOOKS;
+	if (way->heavy == 0) {
+		heavy_now = false;
+	} else if (!heavy_now && heavy_load >= HEAVY_IN * 256) {
+		heavy_now = true;
+		heavy_calm = 0;
+		heavy_times++;
+	} else if (heavy_now) {
+		heavy_calm = heavy_load < HEAVY_OUT * 256 ? heavy_calm + 1 : 0;
+		if (heavy_calm >= 2 * HEAVY_LOOKS) {
+			heavy_now = false;
+		}
+	}
+	if (heavy_now) {
+		named = 0x80;
+	}
+	if (named != 0 && named != heavy_named) {
+		heavy_named = named;
+		hakios_fast_cores_name(named);
+	}
+}
+#define AB_WAYS                 (sizeof(ab_ways) / sizeof(ab_ways[0]))
+static struct ab_sum {
+	uint64_t ms, uj[CPUFREQ_GROUPS], kcycles[CPUFREQ_GROUPS], touched_ms;
+	uint32_t frames[5];             /* under 10, 18, 26, 35 ms after the one before, longer */
+} ab_sums[AB_WAYS];
+static volatile uint32_t ab_now;
+bool hakios_cpu_touched(uint32_t within_ms);
+
+/* (drivers/iokit/MiniIOMobileFramebuffer.cpp) a frame came MS after the one before it */
+void hakios_frame_came(uint32_t ms);
+void
+hakios_frame_came(uint32_t ms)
+{
+	if (cpu_ab != 0 && hakios_cpu_touched(3000)) {
+		ab_sums[ab_now].frames[ms < 10 ? 0 : ms < 18 ? 1 : ms < 26 ? 2 : ms < 35 ? 3 : 4]++;
+	}
+}
+
+/*
  * (giuliac) cpu_cap=MHZ cpu_gov=1, without cpufreq=1: the same governor, never above MHZ, and lower as the chip warms: GOV_HELD
  * rows (some 200 MHz) for each step of thermal.c's guard (th_gtrip, th_gclear), down to GOV_HELD_LEAST. With thermal=1: thermal=2
  * would write the same registers.
@@ -539,6 +644,59 @@ hakios_ui_touched(void)
 	hakios_ui_active(700);
 }
 
+/* a look's work and what it took, by the row each group had; the next way when its time is up */
+static void
+used_look(const uint32_t *busy, uint32_t us)
+{
+	static uint32_t left_ms;
+	static unsigned rounds;
+	struct ab_sum *s = &ab_sums[ab_now];
+
+	for (uint32_t d = 0; d < CPUFREQ_GROUPS; d++) {
+		const struct gov_group *g = &gov[d];
+
+		for (unsigned int i = 0; g->base != 0 && i < 32; i++) {
+			if ((g->cores >> i) & 1) {
+				const uint64_t uj = (uint64_t)row_mw[d][g->row] * busy[i] * us / 100000;
+
+				used_uj[d] += uj;
+				if (cpu_ab == 0 || !hakios_cpu_touched(3000)) {
+					continue;
+				}
+				s->uj[d] += uj;
+				s->kcycles[d] += (uint64_t)g->khz[g->row] * busy[i] / 100 * us / 1000000;
+			}
+		}
+	}
+	if (cpu_ab == 0) {
+		return;
+	}
+	if (!hakios_cpu_touched(3000)) {
+		return;                 /* (only the phone in use is compared, and a way's time only runs then) */
+	}
+	s->ms += us / 1000;
+	s->touched_ms += hakios_cpu_touched(700) ? us / 1000 : 0;
+	if (left_ms > us / 1000) {
+		left_ms -= us / 1000;
+		return;
+	}
+	left_ms = cpu_ab * 1000;
+	ab_now = (ab_now + 1) % AB_WAYS;
+	if (ab_now == 0 && ++rounds % 2 == 1) {
+		for (uint32_t d = 1; d < CPUFREQ_GROUPS && rounds == 1; d++) {
+			for (uint32_t row = 0; row < gov[d].rows; row += 3) {
+				hakios_tl("ab: group %u: %u MHz %u mW a core\n", d, gov[d].khz[row] / 1000, row_mw[d][row]);
+			}
+		}
+		for (uint32_t w = 0; w < AB_WAYS; w++) {
+			s = &ab_sums[w];
+			hakios_tl("ab: %u %s: %llu ms (%llu touched), mJ %llu %llu %llu, Mcycles %llu %llu %llu, frames %u %u %u %u %u\n", w, ab_ways[w].name,
+			    s->ms, s->touched_ms, s->uj[1] / 1000, s->uj[2] / 1000, s->uj[3] / 1000, s->kcycles[1] / 1000, s->kcycles[2] / 1000, s->kcycles[3] / 1000, s->frames[0],
+			    s->frames[1], s->frames[2], s->frames[3], s->frames[4]);
+		}
+	}
+}
+
 static void
 gov_set(struct gov_group *g, uint32_t row)
 {
@@ -589,6 +747,14 @@ gov_start(void)
 			}
 			g->khz[row] = top_khz = khz;
 			g->rows = row + 1;
+			if (strcmp(board->name, "giuliac") == 0) {
+				const uint64_t mv = rd(g->base + EPSS_VOLT + 4 * row) & 0xfff;
+
+				row_mw[d][row] = (uint32_t)(giuliac_coefficient[d] * (uint64_t)(khz / 1000) * mv * mv / 1000000000);
+				if (row % 4 == 0 || row >= 24) {
+					printf("cpufreq: group %u row %u: %u MHz, %llu mV, %u mW a core\n", d, row, khz / 1000, mv, row_mw[d][row]);
+				}
+			}
 		}
 		g->top = g->rows - 1;
 		while (gov_cap != 0 && g->top > 0 && g->khz[g->top] > gov_cap * 1000) {
@@ -607,6 +773,18 @@ gov_start(void)
 static void
 gov_look(const uint32_t *busy)
 {
+	const struct ab_way own = { "own", gov_boost, 700, cpu_prime != 0 ? 0 : gov_boost, cpu_prime, 0, cpu_burst, cpu_burst_ms / PARK_MS, cpu_heavy };
+	static uint32_t fast_given = ~0u;
+	const struct ab_way *way = cpu_ab != 0 ? &ab_ways[ab_now] : cpu_burst != 0 || cpu_prime != 0 ? &own : NULL;
+
+	if (fast_given == ~0u) {
+		fast_given = 0;
+		(void)PE_parse_boot_argn("fast_cores", &fast_given, sizeof(fast_given));
+	}
+	if (way != NULL) {
+		heavy_look(busy, way, cpu_ab != 0 ? way->fast : fast_given);
+	}
+
 	for (uint32_t d = 0; d < CPUFREQ_GROUPS; d++) {
 		struct gov_group *g = &gov[d];
 		uint32_t most = 0, want, need, down;
@@ -619,6 +797,19 @@ gov_look(const uint32_t *busy)
 			g->held = g->top > down ? g->top - down : 0;
 			g->held = MAX(g->held, MIN(GOV_HELD_LEAST, g->top));
 			/* (doze.c) with the display dark what runs is nobody's hurry, and the last few hundred MHz cost the most */
+			for (uint32_t mhz = way != NULL && d == 3 ? (heavy_now ? way->heavy : way->prime_most) : 0; mhz != 0 && g->held > 0 && g->khz[g->held] > mhz * 1000; g->held--) {
+			}
+			if (way != NULL && way->burst != 0 && !(heavy_now && d == 3)) {
+				static uint32_t full[CPUFREQ_GROUPS];
+				uint32_t top = 0;
+
+				for (unsigned int i = 0; i < 32; i++) {
+					top = (g->cores >> i) & 1 ? MAX(top, busy[i]) : top;
+				}
+				full[d] = top >= GOV_UP_BUSY ? full[d] + 1 : 0;
+				for (; full[d] <= way->burst_looks && g->held > 0 && g->khz[g->held] > way->burst * 1000; g->held--) {
+				}
+			}
 			for (uint32_t mhz = hakios_doze_mhz(); mhz != 0 && g->held > 0 && g->khz[g->held] > mhz * 1000; g->held--) {
 			}
 			if (g->row > g->held) {
@@ -640,7 +831,12 @@ gov_look(const uint32_t *busy)
 		if (gov_cap != 0 && gov_floor != 0 && mach_absolute_time() < gov_floor_until) {
 			uint32_t floor = 0, mhz = gov_floor;
 
-			if (gov_boost > mhz && mach_absolute_time() < gov_boost_until) {
+			if (way != NULL) {
+				mhz = d == 3 && way->prime_boost == 0 ? 0 : mhz;
+				if (hakios_cpu_touched(way->boost_ms)) {
+					mhz = d == 3 ? way->prime_boost : way->boost;
+				}
+			} else if (gov_boost > mhz && mach_absolute_time() < gov_boost_until) {
 				mhz = gov_boost;
 			}
 			while (floor < g->held && g->khz[floor] < mhz * 1000) {
@@ -805,6 +1001,12 @@ park_thread(void *arg __unused, wait_result_t wr __unused)
 				least = MIN(least, 100 * busy / (now - then));
 			}
 		}
+		{
+			uint64_t ns = 0;
+
+			absolutetime_to_nanoseconds(now - then, &ns);
+			used_look(busy_of, (uint32_t)(ns / NSEC_PER_USEC));
+		}
 		then = now;
 		park_stat.looks++;
 		if (gov_on) {
@@ -845,6 +1047,9 @@ park_thread(void *arg __unused, wait_result_t wr __unused)
 			}
 			hakios_tl("tl: k %u looks, %u times the small cores taken, %u times parked again;%s\n", park_stat.looks,
 			    park_stat.unparked, park_stat.parks, rows);
+			hakios_tl("tl: e the cores used, reckoned: %llu mW (%llu %llu, prime %llu); heavy %u times\n", (used_uj[1] + used_uj[2] + used_uj[3]) / 10000,
+			    used_uj[1] / 10000, used_uj[2] / 10000, used_uj[3] / 10000, heavy_times);
+			memset(used_uj, 0, sizeof(used_uj));
 			if (mem.votes != 0) {
 				hakios_tl("tl: m memory: %llu looks at the loader's speed, %llu at the middle, %llu at %u; %llu votes\n", mem.looks[0],
 				    mem.looks[1], mem.looks[2], mem_vote, mem.votes);

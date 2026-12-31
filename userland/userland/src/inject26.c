@@ -1933,6 +1933,37 @@ rw_schedule_samples(const char *tag)
 	    rw_sample);
 }
 
+/*
+ * (2026-12-31) backboardd takes "near" only while its proximity detection mode is 3 (a call) or 6: what the mode becomes, said, to see who
+ * asks for it and who does not (components/calls/inject_calls.m, prox_hook()).
+ */
+static IMP prox_mode_was;
+
+static void
+prox_mode_changed(id self, SEL _cmd, id controller, id mode)
+{
+	SEL number = sel_registerName("proximityDetectionMode");
+	static int said = -1;
+	int now = mode != NULL && class_respondsToSelector(object_getClass(mode), number) ? ((int (*)(id, SEL))objc_msgSend)(mode, number) : -1;
+
+	if (now != said) {
+		said = now;
+		say("hakios: backboardd: proximity detection mode %d (%s)\n", now, now == 3 || now == 6 ? "on: near darkens the screen" : "off");
+	}
+	((void (*)(id, SEL, id, id))prox_mode_was)(self, _cmd, controller, mode);
+}
+
+static void
+prox_mode_watch(void)
+{
+	Class processor = objc_getClass("BKHIDProximityEventProcessor");
+	Method m = processor ? class_getInstanceMethod(processor, sel_registerName("sensorController:modeDidChange:")) : NULL;
+
+	if (m != NULL) {
+		prox_mode_was = method_setImplementation(m, (IMP)prox_mode_changed);
+	}
+}
+
 __attribute__((constructor))
 static void
 hakios26_init(void)
@@ -1943,6 +1974,7 @@ hakios26_init(void)
 	caenv_from_bootargs();
 	if (name != NULL && strcmp(name, "backboardd") == 0) {
 		input_start();
+		prox_mode_watch();
 		rw_schedule_samples("backboardd");
 	} else if (name != NULL && strcmp(name, "SpringBoard") == 0) {
 		springboard_fixes();

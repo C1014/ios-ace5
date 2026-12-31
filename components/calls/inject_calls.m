@@ -928,6 +928,7 @@ calls_start(void)
 }
 
 static void speaker_notes(void);
+static void prox_hook(void);
 
 static void *
 calls_start_thread(void *arg)
@@ -1124,6 +1125,85 @@ ics_builtin(id route)
 
 	return ics_flag(route, "isSpeaker") || ics_flag(route, "isReceiver") ||
 	    ([ident isKindOfClass:[NSString class]] && [ident hasPrefix:@"hakios."]);
+}
+
+/*
+ * ---- the proximity sensor during a call (callservicesd, 2026-12-31) -----------------------------------------------------
+ * The screen stayed lit at the ear: the sensor said "near" and backboardd dropped it, as nobody had asked for proximity (its mode was not 3).
+ * Who asks is -[CSDProximityController setProximitySensorEnabled:], when -shouldEnableProximitySensor says so: portrait, no video call, an
+ * audio call, and the picked route is the receiver. The last is asked of a TURouteController, which has no built-in route here (the two there are
+ * are ours, and the in-call screen's alone, below). So for that one question, and only while it is asked, a route that is missing or built in is
+ * answered with ours: the receiver, or the loudspeaker while that is picked. Any other route (Bluetooth, wired) stands. Tried in a call: dark
+ * at the ear, lit again away from it.
+ */
+static IMP prox_should_was, prox_picked_was;
+static __weak id prox_controller;
+static pthread_t prox_asker;
+static volatile bool prox_asking;
+
+static id
+prox_picked(id self, SEL _cmd)
+{
+	id route = ((id (*)(id, SEL))prox_picked_was)(self, _cmd);
+
+	if (prox_asking && pthread_equal(prox_asker, pthread_self()) && (route == nil || ics_builtin(route))) {
+		return ics_route(route_last == 1);
+	}
+	return route;
+}
+
+static BOOL
+prox_should(id self, SEL _cmd)
+{
+	static int said = -1;
+	static unsigned lines;
+	BOOL yes;
+
+	prox_controller = self;
+	prox_asker = pthread_self();            /* (always on the controller's own queue: one at a time) */
+	prox_asking = true;
+	yes = ((BOOL (*)(id, SEL))prox_should_was)(self, _cmd);
+	prox_asking = false;
+	if (yes != said && lines < 40) {
+		lines++;
+		say("the proximity sensor is %s (a call's sound would be on the %s)", yes ? "asked for" : "not asked for",
+		    route_last == 1 ? "loudspeaker" : "earpiece");
+	}
+	said = yes;
+	return yes;
+}
+
+/* the loudspeaker was picked, or no longer: asked again */
+static void
+prox_again(void)
+{
+	id controller = prox_controller;
+	SEL update = sel_registerName("updateProximitySensorState");
+	dispatch_queue_t q = [controller respondsToSelector:sel_registerName("queue")] ? [controller valueForKey:@"queue"] : nil;
+
+	if (q != nil && [controller respondsToSelector:update]) {
+		dispatch_async(q, ^{
+			((void (*)(id, SEL))objc_msgSend)(controller, update);
+		});
+	}
+}
+
+static void
+prox_hook(void)
+{
+	Class asks = objc_getClass("CSDProximityController"), routes = objc_getClass("TURouteController");
+	Method should = asks ? class_getInstanceMethod(asks, sel_registerName("shouldEnableProximitySensor")) : NULL;
+	Method picked = routes ? class_getInstanceMethod(routes, sel_registerName("pickedRoute")) : NULL;
+
+	if (strcmp(getprogname(), "callservicesd") != 0) {
+		return;
+	}
+	if (should == NULL || picked == NULL || strcmp(method_getTypeEncoding(should), "B16@0:8") != 0) {
+		say("no -[CSDProximityController shouldEnableProximitySensor] or no -[TURouteController pickedRoute] as known: the screen stays lit at the ear");
+		return;
+	}
+	prox_picked_was = method_setImplementation(picked, (IMP)prox_picked);
+	prox_should_was = method_setImplementation(should, (IMP)prox_should);
 }
 
 static void
@@ -1467,11 +1547,13 @@ speaker_notes(void)
 		say("the in-call screen picked THE LOUDSPEAKER");
 		route_last = 1;
 		voice_write("S 1");
+		prox_again();
 	});
 	notify_register_dispatch(SPEAKER_OFF_NOTE, &token, queue, ^(int t) {
 		say("the in-call screen picked the receiver");
 		route_last = 0;
 		voice_write("S 0");
+		prox_again();
 	});
 }
 
@@ -1803,6 +1885,7 @@ calls_manager_hook_try(void)
 	if (m != NULL) {
 		manager_sources_was = method_setImplementation(m, (IMP)manager_sources);
 	}
+	prox_hook();
 	say("loaded: waiting for callservicesd's call source manager (init2=%d init3=%d add=%d sources=%d)",
 	    manager_init_was != NULL, manager_init3_was != NULL, manager_add_was != NULL, manager_sources_was != NULL);
 }

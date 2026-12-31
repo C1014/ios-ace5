@@ -1045,7 +1045,7 @@ diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
  				/* secondary can only run realtime thread */
  				if (select_outcome == IDLE_NONE) {
  					select_outcome = IDLE_SMT_PAIR_REALTIME;
-@@ -5097,6 +5151,128 @@ choose_processor_smt(
+@@ -5097,6 +5151,147 @@ choose_processor_smt(
   *	The thread must be locked.  The pset must be locked,
   *	and the resulting pset is locked on return.
   */
@@ -1066,10 +1066,28 @@ diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
 + */
 +static TUNABLE(uint32_t, hakios_fast_named, "fast_cores", 0);
 +static TUNABLE(uint32_t, hakios_fast_pri, "fast_pri", BASEPRI_USER_INITIATED);
++/*
++ * (giuliac, 12-31) spare_cores=MASK, by number as fast_cores=: cores no thread is sent to first, of either kind; they take what the others have no
++ * room for. SM8650's Cortex-X4 (0x80): at 2.9 GHz a cycle of it takes 493 pJ by its voltage and Android's own figures, one of an A720 at 2.3 GHz
++ * 157, and all the interface's work was there: it was the hottest spot of the chip in four looks of five.
++ */
++static TUNABLE(uint32_t, hakios_spare_named, "spare_cores", 0);
 +static uint64_t hakios_fast_mask;               /* by cpu_id; 0: not looked yet or none */
 +static uint64_t hakios_other_mask;              /* the kernel's other cores */
 +static bool hakios_fast_by_name;                /* the fast ones are fast_cores=, in one pset with the others */
 +static bool hakios_fast_looked;
++static volatile uint32_t hakios_fast_named_now; /* fast_cores= as board/cpufreq.c changed it since; 0: as given */
++
++/* (giuliac, 12-31, board/cpufreq.c) other cores the fast ones from now on, by number as fast_cores= names them */
++void hakios_fast_cores_name(uint32_t named);
++void
++hakios_fast_cores_name(uint32_t named)
++{
++	if (named != hakios_fast_named_now) {
++		hakios_fast_named_now = named;
++		hakios_fast_looked = false;
++	}
++}
 +
 +uint64_t hakios_fast_cores(void);              /* (also board/scmi_perf.c's start line) */
 +uint32_t hakios_fast_cores_pri(void);
@@ -1084,6 +1102,7 @@ diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
 +{
 +	if (!hakios_fast_looked) {
 +		const ml_topology_info_t *topology = ml_get_topology_info();
++		const uint32_t named = hakios_fast_named_now != 0 ? hakios_fast_named_now : hakios_fast_named;
 +		uint64_t mask = 0, all = 0;
 +		uint32_t top = 0;
 +
@@ -1102,15 +1121,15 @@ diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
 +			}
 +			if (mask == all) {
 +				mask = 0;       /* one cluster: nothing is faster ... */
-+				for (unsigned i = 0; i < topology->num_cpus && hakios_fast_named != 0; i++) {
++				for (unsigned i = 0; i < topology->num_cpus && named != 0; i++) {
 +					const uint32_t number = (topology->cpus[i].phys_id >> 8) & 0xff;
 +
 +					if (topology->cpus[i].cpu_id >= 64) {
 +						continue;
 +					}
-+					if (number < 32 && ((hakios_fast_named >> number) & 1) != 0) {
++					if (number < 32 && ((named >> number) & 1) != 0) {
 +						mask |= 1ull << topology->cpus[i].cpu_id;       /* ... but by name */
-+					} else if (topology->cpus[i].l2_access_penalty != 0) {
++					} else if (topology->cpus[i].l2_access_penalty != 0 || (number < 32 && ((hakios_spare_named >> number) & 1) != 0)) {
 +						all &= ~(1ull << topology->cpus[i].cpu_id);
 +					}
 +				}
@@ -1174,7 +1193,7 @@ diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
  processor_t
  choose_processor(
  	processor_set_t         starting_pset,
-@@ -5109,6 +5285,64 @@ choose_processor(
+@@ -5109,6 +5304,64 @@ choose_processor(
  
  	assert3u(thread->sched_pri, <=, MAXPRI);
  
@@ -1239,7 +1258,7 @@ diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
  	/*
  	 * At this point, we may have a processor hint, and we may have
  	 * an initial starting pset. If the hint is not in the pset, or
-@@ -5793,6 +6027,12 @@ csw_check_locked(
+@@ -5793,6 +6046,12 @@ csw_check_locked(
  		return check_reason | result | (thread_is_eager_preempt(thread) ? AST_URGENT : AST_NONE);
  	}
  

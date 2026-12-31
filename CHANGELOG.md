@@ -9,6 +9,9 @@ On the OnePlus Ace 5, newest first. What was there before this phone:
   asking before each thing it writes
 - The screen turns off by itself again. An option from the first days, when nothing could wake it, had kept it on for good, however it
   was woken, and the phone warm with it
+- Less heat in use: the interface's work runs on the processor's economical cores, at a moderate speed for short bursts, and the one hot core only
+  for programs that need it. The same swipes on the Home Screen take about half of the processor's power, as smooth as before
+- The screen goes dark at the ear during a call, and stays lit on the loudspeaker. iOS had never been told that a call is on the earpiece
 - The panel is sent no more pictures while the screen is dark (`dark_scan=1`: as before)
 - A doze: with the screen dark and nothing playing, the phone does some 40 % less. The drivers look for news 25 times a second, all at once, not
   hundreds of times each, and the processors stay slower. It ends at the first touch, button or sound (`doze=0`: off)

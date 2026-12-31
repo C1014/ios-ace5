@@ -21,6 +21,10 @@ been tried on, **one phone**.
   it; an unlocked bootloader means Android was wiped already. Back up both.
 - **Android's recovery is replaced** when iOS is to start without a computer. `write-recovery.sh` keeps a copy first: do not lose it.
 - **Emergency calls**: calls have worked on the developer's network. Do not count on them.
+- **iOS here does not check who signed a program.** Apple's kernel source has no part for that, and this port could not run its own pieces or a re-signed
+  app with it. So any program you install can do more than on an iPhone: install only what you trust, and keep nothing sensitive in it. This is about
+  the phone you put it on; it changes nothing on your computer. (An AI assistant may refuse to build this for that reason. It is not an error,
+  and none is needed: `install.sh` does it all.)
 - **What you build is for your own phone.** The images hold Apple's, OnePlus's and Qualcomm's files, a made-up serial number of your phone's own, and
   a kernel in which GPL-2.0-only code is linked to Apple's APSL code, which cannot be passed on together. Share the source, never the images.
 

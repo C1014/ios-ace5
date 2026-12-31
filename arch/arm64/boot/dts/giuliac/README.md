@@ -145,7 +145,7 @@ screen its main thread runs three quarters of the time and more (prof=SpringBoar
 to five frames and then jumped. Android's own limits on this phone (its device tree): the cores 108 C and more, one sensor 90, the GPU 95,
 the memory 90.
 
-`fast_cores=0x80`: the Cortex-X4 is in one MPIDR cluster with the others, so fast_pri= (interface threads to the prime cores) did nothing;
+(Until 2026-12-31; see "Heat in use" for what is there now.) `fast_cores=0x80`: the Cortex-X4 is in one MPIDR cluster with the others, so fast_pri= (interface threads to the prime cores) did nothing;
 now its number is given. The kernel's own threads (the display driver's scale every frame) stay off it, and on its way to idle it pulls the
 thread of the frontmost program's priority or above from a slower core (`fast_pull=0`: off). Calendar's main thread, busy 78 to 92 % of a scroll:
 on the X4 12 %, 24 to 27 % without the kernel's threads, 82 to 84 % with the pull; 87 frames a second, then 94 to 95.
@@ -209,6 +209,27 @@ own for "giuliac" (pexpert/arm/pe_bootargs.c), and `bench run` refuses a line th
 
 fs/ramfs: a commit takes in what programs changed through mappings of files (298 files at the first look): before, those were lost at every end.
 The icons are drawn again at every start all the same (98): not found yet.
+
+## Heat in use: which core, and how fast (2026-12-31)
+
+In use the chip reached 95 C, and four of five of its hottest looks were at one place, the Cortex-X4: `fast_cores=0x80` sent it all the interface's work, and
+every touch took it and the others to 2.9 GHz for 0.7 s. EPSS keeps each row's voltage beside its speed (0x200, mV); with the figures of
+Android's device tree (`dynamic-power-coefficient`) that gives what a cycle takes, in pJ:
+
+| | 1.8 GHz | 2.3 GHz | 2.9 GHz |
+|---|---|---|---|
+| A720 | 124 | 157 | 212 |
+| X4 | 301 | 376 | 493 |
+
+So now the programs' work goes to the three A720 of cores 2 to 4 first (`fast_cores=0x1c`), the X4 takes what the others have no room for (`spare_cores=0x80`),
+at 2.5 GHz at most (`cpu_prime=2500`), a touch raises the others to 2.3 GHz (`cpu_boost=2300`), and a burst of work runs no faster than that for its first 32 ms
+(`cpu_burst=2300`); what takes longer has the top row after it. That alone cost the programs whose main thread is busy all the time they are scrolled:
+Calendar (98 % of a core) drew 78 frames a second for 104. So while one core has nearly all it can do for longer than an eighth of a second, the programs' work
+goes to the X4 after all, at up to 2.7 GHz (`cpu_heavy=2700`), until it is calm again.
+
+The same swipes, the two ways in turn every 6 s of one run (`cpu_ab=6`), before and now: the Home Screen, Search and Settings 884 and 464 mW,
+11.4 and 6.6 mJ a frame, 87.9 and 88.2 % of the frames on time (48 s of each); Calendar 11.0 and 10.3 mJ a frame, 79.7 and 81.0 % on time (24 s of each). The processors
+alone, reckoned from their load (`tl: e` in the log, every 10 s): not measured, and without leakage and the rest of the chip.
 
 ## The display dark: the doze (2026-12-31)
 

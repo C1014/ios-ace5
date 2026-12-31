@@ -344,6 +344,7 @@ recStep(void)
  * line takes `line_ticks` to read out. It is kept up to date from the counters (scanObserve()).
  */
 extern "C" void hakios_ui_active(uint32_t ms);
+extern "C" void hakios_frame_came(uint32_t ms);  /* board/cpufreq.c */
 extern "C" bool hakios_display_scan_start(void);
 extern "C" void hakios_dpu_look(void);
 /* (giuliac) the panel turned between buffers (boot-arg fb_flip=1): board/adreno.c */
@@ -2908,6 +2909,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			fFramePauses++;
 		} else {
 			fFrameTimes[nanos < FRAME_TIMES ? nanos : FRAME_TIMES]++;
+			hakios_frame_came((uint32_t) nanos);
 			fFrameLongest = nanos > fFrameLongest ? (uint32_t) nanos : fFrameLongest;
 		}
 	}

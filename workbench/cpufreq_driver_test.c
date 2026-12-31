@@ -337,6 +337,14 @@ unknown_board(void)
  * cores raised with cpu_gov=0, then the governor started on them as cpufreq=1 starts it. BUSY gives the share
  * of the last look of every core of the big group (cores 4 to 6), the others idle.
  */
+/* (osfmk/kern/sched_prim.c) the cores the programs' own work goes to first, as last named */
+static uint32_t fast_named;
+void
+hakios_fast_cores_name(uint32_t named)
+{
+	fast_named = named;
+}
+
 static uint32_t busy_of[32];
 
 static void
@@ -504,6 +512,67 @@ governor_floor_while_drawing(void)
 	CHECK(epss.wanted[1] == 0, "still again: row 0: %u", epss.wanted[1]);
 }
 
+/* cpu_burst=MHZ: a core with all it can do goes no faster than that for its first cpu_burst_ms, and to the top after them; each burst anew */
+static void
+governor_bursts(void)
+{
+	uint32_t burst = 0;
+
+	phone("phone-cmd", 8);
+	boot_args = "cpu_cap=2200 cpu_gov=1 park_small=0";
+	cpu_burst = 1500;
+	cpu_burst_ms = 4 * PARK_MS;
+	hakios_cpufreq_init();
+	while (burst < gov[1].top && gov[1].khz[burst + 1] <= 1500000) {
+		burst++;
+	}
+	CHECK(burst < gov[1].top, "a row under the top for bursts: %u of %u", burst, gov[1].top);
+	for (int i = 0; i < 8; i++) {
+		look(0);
+	}
+	for (int i = 0; i < 4; i++) {
+		look(100);
+		CHECK(epss.wanted[1] == burst, "look %d of a burst: row %u, not %u", i + 1, epss.wanted[1], burst);
+	}
+	look(100);
+	CHECK(epss.wanted[1] == gov[1].top, "it lasts: the top: %u of %u", epss.wanted[1], gov[1].top);
+	for (int i = 0; i < 8; i++) {
+		look(0);
+	}
+	look(100);
+	CHECK(epss.wanted[1] == burst, "the next burst: %u, not %u", epss.wanted[1], burst);
+	guard_steps = 9;
+	look(100);
+	CHECK(epss.wanted[1] <= burst, "the heat still counts: %u", epss.wanted[1]);
+}
+
+/* cpu_heavy=MHZ: one core busy all the time has the programs' work named to the prime core, and calm for a while gives it back */
+static void
+governor_heavy(void)
+{
+	int looks;
+
+	phone("phone-cmd", 8);
+	boot_args = "cpu_cap=2200 cpu_gov=1 park_small=0 fast_cores=0x1c";
+	cpu_prime = 1500;
+	cpu_heavy = 2000;
+	hakios_cpufreq_init();
+	for (int i = 0; i < 40; i++) {
+		look(i % 2 != 0 ? 100 : 20);
+	}
+	CHECK(!heavy_now && fast_named == 0x1c, "bursts are not it: the fast cores %#x", fast_named);
+	for (looks = 0; looks < 100 && !heavy_now; looks++) {
+		look(100);
+	}
+	CHECK(heavy_now && fast_named == 0x80 && looks <= 3 * HEAVY_LOOKS, "busy for %d looks: the fast cores %#x", looks, fast_named);
+	look(20);
+	CHECK(heavy_now, "one calm look is not the end of it");
+	for (looks = 0; looks < 200 && heavy_now; looks++) {
+		look(10);
+	}
+	CHECK(!heavy_now && fast_named == 0x1c && looks >= 2 * HEAVY_LOOKS, "calm for %d looks: the fast cores %#x", looks, fast_named);
+}
+
 /* cpu_cap alone: the rows brought down, nobody looking at the load */
 static void
 cap_without_governor(void)
@@ -645,7 +714,7 @@ main(int argc, char **argv)
 		{ "unknown_board", unknown_board }, { "governor_starts", governor_starts }, { "governor_row_past_the_table", governor_row_past_the_table },
 		{ "governor_goes_down_slowly", governor_goes_down_slowly }, { "governor_goes_up_at_once", governor_goes_up_at_once },
 		{ "governor_capped", governor_capped }, { "governor_held_by_heat", governor_held_by_heat },
-		{ "cap_without_governor", cap_without_governor }, { "governor_floor_while_drawing", governor_floor_while_drawing },
+		{ "governor_bursts", governor_bursts }, { "governor_heavy", governor_heavy }, { "cap_without_governor", cap_without_governor }, { "governor_floor_while_drawing", governor_floor_while_drawing },
 		{ "governor_quiesced", governor_quiesced }, { "governor_leaves_a_shared_group", governor_leaves_a_shared_group },
 		{ "governor_not_with_thermal", governor_not_with_thermal }, { "small_cores_parked", small_cores_parked },
 		{ "small_cores_kept_parked", small_cores_kept_parked }, { "small_cores_not_parked", small_cores_not_parked },
