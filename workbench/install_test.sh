@@ -126,6 +126,12 @@ ok "... and are copied again" '[ $rc = 0 ] && [ "$(grep -c "^pull " "$T/calls")"
 fresh; mkdir "$T/w/phone-files"; echo mine > "$T/w/phone-files/keep"; run 'y\n' build
 ok "a folder of somebody's own is not touched" '[ $rc = 1 ] && [ -f "$T/w/phone-files/keep" ]'
 
+own() { fresh; mv "$T/w/theos" "$T/gone"; mkdir -p "$T/mine/sdks/iPhoneOS16.5.sdk/usr/include" "$T/mine/toolchain/linux/iphone/bin"; echo precious > "$T/mine/file"; cp "$T/bin/flex" "$T/mine/toolchain/linux/iphone/bin/ld"; ln -s "$T/mine" "$T/w/theos"; }
+own; find "$T/mine" | sort > "$T/before"; run 'y\n' build; find "$T/mine" | sort > "$T/after"
+ok "somebody's own theos is used and not changed" '[ $rc = 0 ] && said "your own, left as it is" && cmp -s "$T/before" "$T/after" && [ "$(cat "$T/mine/file")" = precious ]'
+own; mv "$T/mine/sdks" "$T/mine/other"; run 'y\n' build
+ok "... and one that lacks something stops it, unchanged" '[ $rc = 1 ] && said "is your own" && [ -d "$T/mine/other" ] && [ ! -e "$T/mine/.git" ] && ! called build'
+
 fresh; echo other > "$T/phone/device"; run 'y\n' build
 ok "another phone is refused" '[ $rc = 1 ] && said "not a OnePlus Ace 5" && ! called "pull "'
 fresh; echo 2000 > "$T/phone/root"; run 'y\n' build

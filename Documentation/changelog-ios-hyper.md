@@ -236,7 +236,7 @@ tags yet, so the current work is one section.
 - **AirDrop on the Xiaomi 17 Pro Max.** Files go both ways between the phone and a Mac, while the phone stays on its Wi-Fi.
   The Wi-Fi chip has two radios: the second one now runs Apple's direct link (AWDL) on channel 44, as a silent access
   point that sends and a monitor that hears, and iOS's own wifip2pd drives it through an `awdl0` of ours. The link's engine
-  is OneiOS's, from ios-on-switch-lmao ([NOTICE.md](NOTICE.md)). Bluetooth's announcements, which the controller had refused,
+  is OneiOS's, from ios-on-switch-lmao ([NOTICE.md](../NOTICE.md)). Bluetooth's announcements, which the controller had refused,
   are sent. Off unless the boot line has `awdl=1` (`BOOT_ARGS_EXTRA=awdl=1` for the build recipe); if the second radio
   does not come up, Wi-Fi is started again without it. It sends up to eight
   frames at once and picks 6, 24 or 54 Mb/s by what the neighbour acknowledges (`awdl_send.h`, tested by
@@ -247,16 +247,16 @@ tags yet, so the current work is one section.
   phone found nobody: wifid and wifip2pd both watch `awdl0`'s events and shared one ring, the last to come got them all;
   each has its own now (`awdl_watch.h`, `workbench/awdl_watch_test.c`). An iPhone finds the phone too: bluetoothd switches
   its LE scan on and off with Apple's own command 0xfe29, which the kernel answered without passing it on, so the phone
-  never heard the iPhone; it reaches the controller as the standard one now ([bluetooth.md](Documentation/bluetooth.md),
+  never heard the iPhone; it reaches the controller as the standard one now ([bluetooth.md](bluetooth.md),
   `0x80`). Known: channel 44 only; devices meet with an AirDrop code the first time; a Mac may show the phone twice;
   tried with one MacBook and one iPhone, and what it costs the battery has not been measured.
-  ([drivers.md](Documentation/drivers.md))
+  ([drivers.md](drivers.md))
 - **HyperOS in slot b too.** The boot menu goes into whichever slot HyperOS does not run from; before, a phone whose HyperOS
   was in slot b was refused. One image serves both: the menu looks for itself in the two boot partitions (`src/menu_slot.c`),
   so that it never marks HyperOS's slot, and the setup, the switch, the service and "restart to iOS" ask HyperOS which slot it
   is in. An empty slot is filled from HyperOS's. "Restart to iOS" took the phone's plain "done" for a refusal and did not
   restart. Tested on made-up phones (`tools/ios-hyper/phone/slot-test.sh`), not yet on a real one with HyperOS in slot b.
-  ([the guide](Documentation/ios-hyper-guide.md))
+  ([the guide](ios-hyper-guide.md))
 - **The Dynamic Island is not in screenshots and screen recordings.** What is behind it is seen there instead. To have it in them
   again: `shownInCaptures` = true in `com.ioshyper.island.plist`.
 - **A phone with 12 GB of memory gets a window that leaves out the last GB.** iOS gets the largest free block the phone's own
@@ -270,7 +270,7 @@ tags yet, so the current work is one section.
   default, since with eight nothing resets a kernel that hangs (hold Power for 15 seconds) and the loader gives no live
   log over USB. `c8=16` keeps the log in the boot menu's partition instead. Every mode before it can be run by itself:
   `c8=2` reads natively and checks the loader's writes, `c8=4` writes natively, `c8=12` takes the storage for the run with
-  the loader still watching. Run on one phone, a few minutes a mode, no error in any. ([boot-args.md](Documentation/boot-args.md))
+  the loader still watching. Run on one phone, a few minutes a mode, no error in any. ([boot-args.md](boot-args.md))
 - **The storage sleeps, the interface goes first, and Low Power Mode does something.** With the storage the kernel's own
   (`CORES=8`), its link sleeps after 5 ms without a request, as in HyperOS (`ufs_ah8=US`). Three of UniXNU's kernel
   patches keep backboardd's and SpringBoard's threads at the top of the scheduler and spare cache and unmapping work. iOS's
@@ -279,7 +279,7 @@ tags yet, so the current work is one section.
   shared region (Douyin) no longer stops the kernel.
 - **The way from nothing to a package, walked with a made-up phone, and what it tripped on put right.** One page has
   the whole layout of a phone's repository: every file and directory, who writes it and whether it is committed
-  ([porting.md](Documentation/porting.md), "Or keep it in a repository of your own"). Bringing a package in from the
+  ([porting.md](porting.md), "Or keep it in a repository of your own"). Bringing a package in from the
   directory it is worked in, and `tools/device.py export`, leave the vendor's files that lie beside it where they
   are (`firmware/`, the Android tree, `build/`: what the sample's `.gitignore` names), and the repository's own
   (`BUILDING.md`, `.gitignore`). `tools/boards.py new --dts` says so when the file is not there or is the compiled
@@ -288,11 +288,11 @@ tags yet, so the current work is one section.
   `uefi-charger` in `loader { }`; `tools/device.py init` says where the files are, not where they were made, and a
   package that only lacks values is told to be finished, not that it "does not fit". The guide now says where the
   UEFI build goes and how the loader is started the first time (steps 2 and 3), and that the modem's addresses are
-  in its driver. ([features.md](Documentation/features.md))
+  in its driver. ([features.md](features.md))
 - **The phone's orientation from an LSM6DSO on the SoC's own pins.** A board that lists `imu-lsm6dso` and says in
   `imu { }` where the chip is and how it is turned gets `sensors=1` (its identity read, nothing written) and
   `sensors=2` (the accelerometer on at 104 Hz, the orientation followed and said, `hw.sensors.orientation` and
-  `hw.sensors.accel`); powered down at the run's end. Not run on a phone yet. ([drivers.md](Documentation/drivers.md))
+  `hw.sensors.accel`); powered down at the run's end. Not run on a phone yet. ([drivers.md](drivers.md))
 - **A touch screen driver for the FocalTech controllers on I2C.** The FT5x06 register family (FT5x06, FT5x16,
   FT5x46, FT6x06, FT6x36 and their relatives) is on a very large number of Snapdragon phones; a board lists
   `touch-ft5x06` and says in `touch-i2c { }` which two pins its bus is on, its address, interrupt and reset, how many
@@ -306,7 +306,7 @@ tags yet, so the current work is one section.
   parts without their own flash (FT8719 and the like) are not served. **It has not been run on a phone**: written
   from the family's register layout as remembered and run against a model of the chip
   (`workbench/touch_ft5x06_test.c`). A report costs a core 0.4 ms idle and about 1.6 ms with one finger, the bus
-  being driven by hand. ([drivers.md](Documentation/drivers.md), [porting.md](Documentation/porting.md))
+  being driven by hand. ([drivers.md](drivers.md), [porting.md](porting.md))
 - **The PMIC drivers through a version 7 arbiter** (two SPMI buses behind one arbiter: SM8450, SM8550, SM8650 and
   their relatives), beside versions 5, 6 and 8. `board/spmi.h` tells it by the arbiter's version register; the SoC file
   has the same `spmi { }` blocks plus `bus` (the node's `qcom,bus-id`, 0 if left out; `tools/boards.py new --dts`
@@ -318,7 +318,7 @@ tags yet, so the current work is one section.
   PMIC, or with whatever else the board uses of a PMIC, else the first, says in its notes which it took and where
   the other is, and leaves what is on the other bus out of the board file. The camera's, Bluetooth's and Wi-Fi's
   drivers are now tested on the second bus as the keys', the clock's and the flashlight's were.
-  ([chipsets.md](Documentation/chipsets.md))
+  ([chipsets.md](chipsets.md))
 - **The motion sensor's driver knows a second chip, the Bosch BMI160.** A board lists `imu-bmi160` instead of
   `imu-lsm6dso` (one of the two; `tools/boards.py check` refuses both) and writes the same `imu { }` -- the address
   0x68 or 0x69. Everything else is as for the LSM6DSO: `sensors=1` reads the identity (CHIP_ID, 0xd1) and writes
@@ -330,27 +330,27 @@ tags yet, so the current work is one section.
   waits for PMU_STATUS to say it was carried out before the next. Each chip is a header of its facts
   (`lsm6dso_core.h`, `bmi160_core.h`) and a row of the driver's table. The BMI160's numbers are its datasheet's as
   remembered and the driver has only met a model of the chip (`workbench/imu_driver_test.c`), never one. Not for a
-  BMI260/BMI270, which is another chip. ([drivers.md](Documentation/drivers.md))
+  BMI260/BMI270, which is another chip. ([drivers.md](drivers.md))
 - **The common drivers on every Snapdragon since the SDM845.** The cores' speed (`cpufreq=1`) and the thermal limiter
   speak both layouts of the frequency block, EPSS (SM8350 and later) and the OSM's firmware before it (SDM845 to
   SM8250), with each group's block where the SoC file says (`cpufreq { block; domains; }`), and leave a group whose
   hardware is not in charge of its clock alone. The keys (`buttons=1`) read the power-on block of every generation, 1
   and 2 (PM8998, PM8150) as well as 3. `tools/boards.py new --dts` reads Linux's own trees as well as the vendor's: the
   frequency block's layout, TSENS and the UFS host without reg-names, a PMIC's power-on block. What each common
-  driver needs of a chip and which kinds of each block it knows: [chipsets.md](Documentation/chipsets.md).
+  driver needs of a chip and which kinds of each block it knows: [chipsets.md](chipsets.md).
 - **A kernel of the common drivers alone** for a chip nobody has run: `KCONFIG_FRAGMENTS=bringup kernel/build.sh`.
   Which drivers a kernel starts is chosen as Linux chooses, in Kconfig files and fragments, and the kernel says at
-  boot what it was made without. ([kconfig.md](Documentation/kconfig.md))
+  boot what it was made without. ([kconfig.md](kconfig.md))
 - **A phone can live in a repository of its own.** `tools/device.py init DIR --name NAME --soc SOC` makes one (its
   package, `BUILDING.md`, a `.gitignore` for what never goes in, a check on every push), and
   `tools/device.py add --from URL[#REF]` or `make phone FROM=URL` builds from it: cloned, its package brought in and
   validated against the code. A repository whose `board.dts` is at its top is one package, named as the file names
-  it. ([porting.md](Documentation/porting.md), "Or keep it in a repository of your own".)
+  it. ([porting.md](porting.md), "Or keep it in a repository of your own".)
 - **One image for a phone.** `make image` (or `tools/image.py build`) puts the loader, the kernel and the boot
   arguments into one payload, and into `boot.img` when the phone's UEFI build is there: `fastboot boot boot.img`, one
   command. A `manifest.json` says what went in. `make publish` puts an image into the phone's repository; it refuses
   Apple's data, a system image and a file that is not its manifest's, and leaves the UEFI out unless told.
-  `tools/qemu-kernel.sh --image` boots one in QEMU as a phone would. ([images.md](Documentation/images.md))
+  `tools/qemu-kernel.sh --image` boots one in QEMU as a phone would. ([images.md](images.md))
 - **The identity can come with the payload.** Which iPhone Darwin is told it is (Apple's data from an IPSW) was built
   into the loader; a loader built without it now takes it from the payload's `identity` entry
   (`tools/image.py personalize`, `BENCH_IDENTITY`), so an image that is passed around carries none.
@@ -517,7 +517,7 @@ tags yet, so the current work is one section.
   source as it was. After the idea of the OnePlus Nord 2 port's piece 0701, which found these the keys; the
   arithmetic is ours (`board/battery_core.h`, six new scenarios in `workbench/battery_driver_test.c`). Not run on a
   phone: what powerd and Settings make of the three keys on Darwin 26 and 27 has not been seen
-  (`battery_test` prints the power source and powerd's list side by side). ([drivers.md](Documentation/drivers.md))
+  (`battery_test` prints the power source and powerd's list side by side). ([drivers.md](drivers.md))
 
 ### Fixes
 
@@ -685,7 +685,7 @@ tags yet, so the current work is one section.
   which a channel closing at that moment would have made a use of freed memory; the controller's packets could keep
   bluetoothd's commands waiting without end; a write to the kernel control could leave half a packet in the line; a
   packet without room was dropped instead of waiting; a new bluetoothd got the last one's packets; a failed start left
-  the service and the rest behind. ([bluetooth.md](Documentation/bluetooth.md))
+  the service and the rest behind. ([bluetooth.md](bluetooth.md))
 - The Bluetooth UART driver read the serial engine's registers before looking whether its clocks ran (at `bt=-1` too),
   left a transmit that failed part way running, waited half a second where it meant two, and took a Command Complete
   of another request for a firmware segment's answer. The kernel's own UFS driver, when the controller would not take
@@ -707,7 +707,7 @@ tags yet, so the current work is one section.
 - Wi-Fi left the radio's mapping in the SMMU when TrustZone would not shut the DSP down, when the run ended before the
   DSP was started and when a bring-up ran out of memory; and the driver's rings went on being read every millisecond
   after its start had given up and the DSP had been shut down under them; a frame Darwin sent while the station left
-  could read the station and its key as they were freed ([drivers.md](Documentation/drivers.md), "Wi-Fi, network").
+  could read the station and its key as they were freed ([drivers.md](drivers.md), "Wi-Fi, network").
 
 - `phone_look`, the run meant only to read, wrote to the phone: `touchscreen=1` is the touch screen's whole start
   (reset, supplies, clocks, pins, the chip), and `backlight=1` turned the display's clocks on when it found them off.
@@ -908,13 +908,13 @@ tags yet, so the current work is one section.
   place: the board tables and `kconfig.h`, and with `--user` the headers user space shares, without the kernel's part.
 - More `build.config.*`, each read by its tool: `build.config.qemu` (`tools/qemu-kernel.sh`), `build.config.loader`
   (the loader's build), `build.config.release` (`scripts/release.sh`), `build.config.arm64.llvm` (an LLVM of the
-  machine's own). ([building.md](Documentation/building.md))
+  machine's own). ([building.md](building.md))
 - `MAINTAINERS`: each part, its files, tests and documents; `scripts/tests-for.py FILE` says what to run.
 - `scripts/`: `setup-ubuntu.sh` (what a machine needs, by what for), `release.sh` (the sources of a release,
   checked), `new-driver.py` (a new driver and its test from the guide's example). `samples/`: a phone's repository, a
   defconfig of your own.
 - `tools/logcheck.py`: what a run's log says, part by part -- ok, STOPPED and why, disabled; `./bench run` ends with
-  it. [phone-test.ru.md](Documentation/phone-test.ru.md): a day with the phone, the runs in order.
+  it. [phone-test.ru.md](phone-test.ru.md): a day with the phone, the runs in order.
 - `scripts/phone-ready.py` (`make ready`): before the phone is connected, whether the runs have what they need here --
   the kernel and the loader built and not older than their sources, the loader knowing the phone, the identity, the
   small image, the Bluetooth firmware at `bt=2`. `scripts/phone-day.sh` begins with it. `tools/image.py build` refuses
@@ -948,7 +948,7 @@ Renoir ("What you will notice" below). What has not been verified since is at th
   it, says where the blocks of its chip are: each package carries its chip's file, so a package is
   complete on its own, and `tools/boards.py new` copies the file from a package with that SoC. Before, each driver carried its own list
   of phones and addresses, and the loader described each machine in C. Every key is explained in
-  `arch/arm64/boot/dts/_template/board.dts` and `arch/arm64/boot/dts/_template/soc.dtsi`; [devices/README.md](arch/arm64/boot/dts/README.md)
+  `arch/arm64/boot/dts/_template/board.dts` and `arch/arm64/boot/dts/_template/soc.dtsi`; [devices/README.md](../arch/arm64/boot/dts/README.md)
   has every section, and the steps for making one more constant data.
 - **A tool starts both files from the phone's Android device tree.** `tools/boards.py new NAME --soc SOC
   --dts FILE` reads the DSI controller, the temperature sensors, the CPU frequency block and its groups
@@ -994,14 +994,14 @@ Renoir ("What you will notice" below). What has not been verified since is at th
 - **The board tables are build outputs.** `tools/boards.py gen` writes the kernel's table, the loader's
   and the injected libraries' into `build/boards/`, and every build runs it. None is in the repository.
   The kernel, the loader and the libraries know the boards whose packages were present when built.
-- **A porting guide.** [docs/porting.md](Documentation/porting.md) goes from the device tree to sending the
+- **A porting guide.** [docs/porting.md](porting.md) goes from the device tree to sending the
   package back in eight steps, with the log line that shows each piece worked, and ends with what is
   still tied to the first two phones. `workbench/porting_test.sh` runs its tool and data steps (1, 3, 8 and
   the data side of 4 and 5) on a made-up phone with a made-up SoC, on every push.
-- **What each feature needs, key by key.** [docs/features.md](Documentation/features.md) is written by
+- **What each feature needs, key by key.** [docs/features.md](features.md) is written by
   `tools/boards.py features` from the tables the checker uses: for every feature, the sections and keys
   of the SoC file and of the board file it needs first, and the boot argument that starts it.
-- **A catalog of drivers.** [docs/drivers.md](Documentation/drivers.md) lists every driver with its part, its
+- **A catalog of drivers.** [docs/drivers.md](drivers.md) lists every driver with its part, its
   feature and boot argument, and how tied it is to one phone.
 
 ### Building or changing the kernel
@@ -1083,16 +1083,16 @@ Renoir ("What you will notice" below). What has not been verified since is at th
   monitor, and that both are powered down at once on a missing clock, a fault or a write that does
   not read back (`workbench/speaker_driver_test.c`, 22 scenarios, on the host and under qemu-aarch64).
 - **A guide to writing a driver**, with an example driver and its test that `make check` builds and
-  runs: [docs/writing-a-driver.md](Documentation/writing-a-driver.md).
+  runs: [docs/writing-a-driver.md](writing-a-driver.md).
 - **Where the chip's blocks are is data in every driver that was touched.** The pin controller, the
   clock controller, RPMh, the SMMU, the PMIC arbiter and the way to the other processors were
   constants in up to eight drivers each; they are `pins { }`, `clocks { }`, `rpmh { }`, `smmu { }`, `spmi { }`
   and `ipc { }` of the SoC file. No driver names an address of a chip any more, and `make check`
   fails one that does. What is left in some part drivers is the part's own wiring.
 - **No board names in code.** Nothing compares the board's name any more: the name is looked up once,
-  for the board's row. [CONTRIBUTING.md](CONTRIBUTING.md) has this and the other rules that keep the
+  for the board's row. [CONTRIBUTING.md](../CONTRIBUTING.md) has this and the other rules that keep the
   project portable, and says where each kind of change goes.
-- **Every boot argument is listed.** `tools/bootargs.py` writes [docs/boot-args.md](Documentation/boot-args.md)
+- **Every boot argument is listed.** `tools/bootargs.py` writes [docs/boot-args.md](boot-args.md)
   from the comments beside the code: 236 arguments, 34 of them without a description yet.
 - **Pinned inputs in one place.** `components` lists the sixteen things fetched from elsewhere at
   their exact versions, and the lint checks it against the scripts that fetch. The macOS SDK archive is
@@ -1111,7 +1111,7 @@ Renoir ("What you will notice" below). What has not been verified since is at th
 - **The boot tool reads its defaults from the board file.** `darwin/tools/boot26.py` takes `--board NAME`,
   or the one phone whose package is present.
 - **A branch or patch from the old layout** is carried over with `kernel/import-patch.sh`.
-  [docs/migrating.md](Documentation/migrating.md) has the steps.
+  [docs/migrating.md](migrating.md) has the steps.
 
 - **The loader refuses a system image that does not lie in userdata, however it is described.** The
   check of an extent's start and length added the two, and a start or a length near 2^64 made the
@@ -1174,8 +1174,8 @@ Renoir ("What you will notice" below). What has not been verified since is at th
 | Files, functions, `/dev` nodes, the small image's libraries and mount point named after the first phone, `renoir_fts*`, `arch/arm64/boot/dts/*.toml` | `hakios_*`, `libhakios*`, `/hakios`, `board.dts` and `arch/arm64/boot/dts/*/soc.dtsi`; the first phone's package lists every former name |
 | The first phone's own files in `base/` (its xnu-8796 kernel, UEFI platform, device profile, the build and tools of that kernel) | `legacy/` of its package on the `devices` branch |
 
-The full table is in [docs/migrating.md](Documentation/migrating.md). [docs/architecture.md](Documentation/architecture.md)
-says how the parts fit together, and [docs/README.md](Documentation/README.md) is the index of the documentation.
+The full table is in [docs/migrating.md](migrating.md). [docs/architecture.md](architecture.md)
+says how the parts fit together, and [docs/README.md](README.md) is the index of the documentation.
 
 ### Checks
 
@@ -1185,7 +1185,7 @@ says how the parts fit together, and [docs/README.md](Documentation/README.md) i
   link and repository path in the documentation exists, checks the pins of `components`, looks
   for files that must never be published, and holds the Darwin side's copies of the kernel's device
   interfaces (`userland/userland/src/board/*.h`) to what the kernel's say.
-- **The host tests** (`workbench/run.sh`) run the drivers listed in [docs/drivers.md](Documentation/drivers.md)
+- **The host tests** (`workbench/run.sh`) run the drivers listed in [docs/drivers.md](drivers.md)
   unchanged against models of their hardware, on the host and as arm64 code under `qemu-aarch64`: among
   them the backlight, the thermal limiter, CPU frequency, the memory vote through RPMh, the keys, the
   flashlight, the battery, the vibration motor, the speaker amplifiers, the wiring of the touch
@@ -1197,7 +1197,7 @@ says how the parts fit together, and [docs/README.md](Documentation/README.md) i
   also test the kernel's board code, the board and package tools, the kernel source tools, the boot-argument reference and the
   porting guide, and build the loader. They use stand-in phones in `workbench/devices/`, one of them on a
   made-up chip.
-  [workbench/README.md](workbench/README.md) lists each test.
+  [workbench/README.md](../workbench/README.md) lists each test.
 - **CI** runs `make check`, `kernel/verify.sh` and `kernel/syntax-check.sh` on every push and pull
   request. The kernel is not built or linked there.
 
@@ -1211,17 +1211,17 @@ says how the parts fit together, and [docs/README.md](Documentation/README.md) i
   makes a phone's seed once and keeps it outside the checkout; `darwin/tools/boot26.py` passes it
   (`identity=`), so a phone is the same device at every boot. Without a seed the loader takes a random
   one, from the firmware's generator where it has one, which now also fills the kernel's random seed.
-- **Brightness and Auto-Brightness** (`board/backlight.c`, [docs/backlight.md](Documentation/backlight.md)).
+- **Brightness and Auto-Brightness** (`board/backlight.c`, [docs/backlight.md](backlight.md)).
   Brightness is set by MIPI DCS through the Qualcomm DSI controller, or in software on boards without a
   description. The side button and the idle timer make the panel dark or dimmed. Tested on the host and
   under `qemu-aarch64`. Not yet verified on a phone. The default, `backlight=1`, only reads. There is
   no light sensor driver yet: the light reading is the sysctl `hw.backlight.lux`.
-- **A thermal limiter** (`board/thermal.c`, [docs/thermal.md](Documentation/thermal.md)). It reads the
+- **A thermal limiter** (`board/thermal.c`, [docs/thermal.md](thermal.md)). It reads the
   temperature sensors and, when hot, lowers the CPU groups' frequency and caps the panel's brightness.
   Tested on the host and under `qemu-aarch64`. Not yet verified on a phone. The default, `thermal=1`,
   only logs the hottest sensor; `thermal=2` holds back.
 - **The Metal plug-in gate** is back in the 12377 kernel, behind `metal=1`. It is one step of the plan
-  in [docs/metal-glass.md](Documentation/metal-glass.md). The Metal device plug-in is not packaged for Darwin 27.
+  in [docs/metal-glass.md](metal-glass.md). The Metal device plug-in is not packaged for Darwin 27.
 
 ### Not changed, and not yet verified
 
@@ -1235,7 +1235,7 @@ Not changed:
   needs work in the driver. The memory bandwidth vote expects the RPMh layout both phones have.
 - The first phone has not been booted with Darwin 26/27. The emulator's board is not set up for this kernel.
 
-Not yet verified ([docs/building.md](Documentation/building.md) has the table):
+Not yet verified ([docs/building.md](building.md) has the table):
 
 - **The Mesa builds and `libhakios26` without Apple's platform word.** Meson's cross files say no
   subsystem, and `libhakios26` links without the framebuffer framework's stub, its five calls left to
@@ -1270,4 +1270,4 @@ The first generation ran Darwin 16.5 on the first phone and in QEMU. Its workspa
 `base/`, whose README described it. Parts of it are still the only place for
 something: the UEFI port, the Wi-Fi compatibility layer and the QEMU scripts. Its kernel is superseded
 by `kernel/`. The notes on how Darwin 26 and 27 were brought to the home screen on Renoir, written before
-the restructuring, are in [docs/darwin26-boot.md](Documentation/darwin26-boot.md).
+the restructuring, are in [docs/darwin26-boot.md](darwin26-boot.md).

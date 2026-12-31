@@ -170,7 +170,15 @@ get_tools() {
 		"$dl/rustup-init" -y -q --no-modify-path --profile minimal --default-toolchain "$RUST" --target aarch64-apple-ios >> "$LOG" 2>&1 || stop "Rust could not be installed." "See the end of $LOG"
 	fi
 	good "Rust $RUST"
+	# one of your own, linked or put here by hand (as the guide had it before there was this script): used as it is, never changed
+	if [ ! -f "$WORK/theos/.install-done" ] && [ ! -f "$STATE/theos-begun" ] && { [ -e "$WORK/theos" ] || [ -L "$WORK/theos" ]; }; then
+		[ -d "$WORK/theos/sdks/iPhoneOS16.5.sdk/usr/include" ] && [ -x "$WORK/theos/toolchain/linux/iphone/bin/ld" ] ||
+			stop "$WORK/theos is your own, and has no toolchain or no iPhoneOS16.5.sdk." "It was left as it is. Add them, or take the folder (or the link) away: then this gets its own."
+		good "theos (your own, left as it is)"
+		return 0
+	fi
 	if [ ! -f "$WORK/theos/.install-done" ]; then
+		touch "$STATE/theos-begun"
 		say "theos: the iPhone linker and headers (about 500 MB)"
 		[ -d "$WORK/theos/.git" ] || { mkdir -p "$WORK/theos"; git -C "$WORK/theos" init -q; git -C "$WORK/theos" remote add origin https://github.com/theos/theos.git; }
 		{ git -C "$WORK/theos" fetch -q --depth 1 origin "$THEOS_REV" && git -C "$WORK/theos" -c advice.detachedHead=false checkout -q -f "$THEOS_REV"; } || stop "theos could not be downloaded." "Start this again."

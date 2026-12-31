@@ -60,6 +60,9 @@ It says what it is about to do and asks. In order:
 6. It puts iOS on the phone, in three parts, and **asks you to type a word before each thing it writes**: iOS's system, a first start from the computer, and
    the Recovery, which you can leave out.
 
+Built the first alpha by hand already? `git pull` in `ios-ace5`, then `ios-ace5/install.sh --phone-files phone-files --ipsw FILE`: it uses what is there, a `theos` of your
+own included, and asks before it updates iOS on the phone. Your apps and data in iOS stay.
+
 Stop it whenever you like and start it again: it goes on where it was. `install.sh check` only looks at the computer, `build` stops before the phone is
 written to, `phone` does only that part, `start` starts iOS from the computer. What it did is in `logs/install.log`.
 
