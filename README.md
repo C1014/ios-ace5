@@ -16,6 +16,7 @@ ios-ace5/install.sh
 ```
 
 - [What changed](CHANGELOG.md)
+- **[Taking this port over](Documentation/giuliac-handover.md)**: its maker has left it to others; where it stands, what is missing, where to start
 - [How it works on this phone](arch/arm64/boot/dts/giuliac/README.md)
 - [All the documents](Documentation/README.md); many are about the project this one comes from
 

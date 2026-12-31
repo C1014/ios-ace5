@@ -1,0 +1,5 @@
+# iOS 27 (RC_JOBS=darwin/userland/rc.jobs.full root26-darwin.sh; cam65_bars=1 for the sensor's own colour bars, cam65_try=1 for other set-ups when a frame
+# does not come): the main camera's photographs of 50 and of 12 million pixels, straight from the kernel (components/camera/src/full_test.c)
+/hakios/bin/rwtouch wait 40
+/hakios/bin/full_test 2 6
+/hakios/bin/full_test 1 2

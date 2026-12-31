@@ -1368,6 +1368,22 @@ nv12_sharpness(const struct hakios_camera_frame *f, const uint8_t *data, float x
 	return n && all > 0 ? sum / n / (all * all) : 0;
 }
 
+/* (a test: "1" or "2" in this file, a frame of 12 or of 50 million pixels in any light, and the photograph's colours told) */
+#define FULL_TEST       "/private/var/tmp/camera-full"
+
+static int
+full_test(void)
+{
+	char c = 0;
+	int fd = open(FULL_TEST, O_RDONLY);
+
+	if (fd >= 0) {
+		(void)read(fd, &c, 1);
+		close(fd);
+	}
+	return c == '1' || c == '2' ? c - '0' : 0;
+}
+
 struct render_job {
 	const struct isp *isp;
 	const struct hakios_camera_frame *f;
@@ -1652,6 +1668,22 @@ deliver(struct stream *s, struct output *out, const struct isp *isp, const struc
 		}
 		say("%s: %ux%u made of every pixel in %.0f ms", out->name, width, height,
 		    (double)(mach_absolute_time() - began) * tb.numer / tb.denom / 1e6);
+		if (full_test() != 0) {
+			const uint8_t *y = CVPixelBufferGetBaseAddressOfPlane(pb, 0), *uv = CVPixelBufferGetBaseAddressOfPlane(pb, 1);
+			const size_t ys = CVPixelBufferGetBytesPerRowOfPlane(pb, 0), uvs = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
+
+			for (uint32_t part = 1; part < 4; part++) {
+				char line[8 * 13 + 1] = "";
+				const uint32_t row = height / 4 * part & ~1u;
+
+				for (uint32_t i = 0; i < 8; i++) {
+					const uint32_t x = (width * (2 * i + 1) / 16) & ~1u;
+
+					snprintf(line + strlen(line), 14, "%u/%u/%u ", y[row * ys + x], uv[row / 2 * uvs + x], uv[row / 2 * uvs + x + 1]);
+				}
+				say("%s: line %u of the photograph, in 8 places: %s", out->name, row, line);
+			}
+		}
 	}
 	CVPixelBufferUnlockBaseAddress(pb, 0);
 	CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4, kCVAttachmentMode_ShouldPropagate);
@@ -2142,6 +2174,66 @@ reopen_after_fault(struct stream *s, int *device, unsigned *reopens)
 	return true;
 }
 
+/*
+ * (giuliac, 2026-12-31) A photograph of more pixels than the moving picture's frames have, where the kernel can take one (HAKIOS_CAMERA_FULL): the
+ * sensor goes to its 12 million pixels for one frame and back, some 0.2 s in which the preview stands. NULL: none, and the photograph is made of the
+ * moving picture's frame as before. In the dark too: that one's pixels are four of these together, and that is worth more there than their number.
+ */
+#define FULL_GAIN_MOST  16
+/* a photograph's exposure (ns) where the light allows it: no more than this gain for it. The moving picture's 1/30 s is long for a hand */
+#define FULL_EXPOSURE   16667000.0
+#define FULL_GAIN_SHORT 8
+
+static struct hakios_camera_frame *
+full_frame(int device, const struct hakios_camera_frame *f)
+{
+	const int test = full_test();
+	struct hakios_camera_command c = { .command = HAKIOS_CAMERA_FULL, .a = test == 2 ? 2 : 1 };
+	double ns = (double)f->exposure_lines * f->line_ns, gain = f->gain_unity != 0 ? (double)f->gain / f->gain_unity : 1, shorter;
+	const size_t most = sizeof(*f) + (size_t)4096 * 5 / 4 * 3072 * (test == 2 ? 4 : 1);
+	struct hakios_camera_frame *full;
+	ssize_t n;
+
+	if (!(f->can & HAKIOS_CAMERA_CAN_FULL) || f->sweep != 0 || (test == 0 && f->gain > FULL_GAIN_MOST * f->gain_unity)) {
+		say("photograph: of the preview's frame (sensor %u, can %#x, gain %.1fx%s)", f->sensor, f->can, (double)f->gain / f->gain_unity,
+		    f->sweep != 0 ? ", its lens on the way" : "");
+		return NULL;
+	}
+	shorter = ns / FULL_EXPOSURE < FULL_GAIN_SHORT / gain ? ns / FULL_EXPOSURE : FULL_GAIN_SHORT / gain;
+	if (shorter > 1) {
+		c.b = (uint32_t)(ns / shorter);
+		c.c = (uint32_t)(f->gain * shorter);
+	}
+	full = malloc(most);
+	if (full == NULL || write(device, &c, sizeof(c)) != (ssize_t)sizeof(c)) {
+		say("photograph: a frame of all its pixels not asked for (%s): the preview's instead", strerror(errno));
+		free(full);
+		return NULL;
+	}
+	n = pread(device, full, most, HAKIOS_CAMERA_FULL_AT);
+	if (n < (ssize_t)sizeof(*full) || !isp_frame_readable(full) || full->header_bytes != sizeof(*full) || full->sensor != f->sensor ||
+	    (size_t)n != full->header_bytes + frame_bytes(full)) {
+		say("photograph: no frame of all its pixels (%zd, %s): the preview's instead", n, n < 0 ? strerror(errno) : "not what it should be");
+		free(full);
+		return NULL;
+	}
+	return full;
+}
+
+/* the picture's brightness kept: a pixel of the full frame may give more or less than the moving picture's four times larger one */
+static void
+full_level(struct isp *isp, const struct hakios_camera_frame *full, const struct isp_stats *preview)
+{
+	struct isp_stats st;
+	double ratio;
+
+	isp_measure(isp, full, (const uint8_t *)full + full->header_bytes, &st);
+	ratio = st.mean[1] > 1 ? preview->mean[1] / st.mean[1] : 1;
+	say("photograph: %ux%u, %.1f ms, gain %.1fx: green %.0f above black, the preview's %.0f", full->width, full->height,
+	    full->exposure_lines * (double)full->line_ns / 1e6, (double)full->gain / full->gain_unity, st.mean[1], preview->mean[1]);
+	isp->digital *= (float)(ratio < 0.25 ? 0.25 : ratio > 4 ? 4 : ratio);
+}
+
 static void *
 worker(void *context)
 {
@@ -2469,6 +2561,14 @@ worker(void *context)
 			s->metadata = CFRetain(metadata);
 			pthread_mutex_unlock(&s->metadata_lock);
 		}
+		/* (asked for before the lock is taken: it takes a while, and the app may want something of the stream meanwhile) */
+		struct hakios_camera_frame *full = NULL;
+		struct isp full_isp;
+
+		if (s->graph_running && s->stills_wanted != 0 && !nv12 && (full = full_frame(device, f)) != NULL) {
+			full_isp = isp;
+			full_level(&full_isp, full, &st);
+		}
 		pthread_mutex_lock(&s->lock);
 		for (int i = 0; s->graph_running && i < OUTPUTS; i++) {
 			struct output *out = &s->out[i];
@@ -2487,7 +2587,8 @@ worker(void *context)
 				continue;
 			}
 			/* (a photograph is given only when it went: one asked for and dropped -- no buffer free -- is asked for still) */
-			if (!deliver(s, out, &isp, f, raw, metadata)) {
+			if (!(still && full != NULL ? deliver(s, out, &full_isp, full, (const uint8_t *)full + full->header_bytes, metadata) :
+			    deliver(s, out, &isp, f, raw, metadata))) {
 				still = false;
 			}
 			if (still) {
@@ -2496,6 +2597,7 @@ worker(void *context)
 			}
 		}
 		pthread_mutex_unlock(&s->lock);
+		free(full);
 		if (metadata != NULL) {
 			CFRelease(metadata);
 		}

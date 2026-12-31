@@ -79,7 +79,7 @@ class Module:
                  all(r.get(int(k[1:], 16)) == v for k, v in more.items())]
         if not found:
             stop(f'{self.name}: no mode of {width} x {height}')
-        return found[0]
+        return min(found, key=len)      # (the same picture is there with and without more registers: the plain one)
 
 
 def header(path, comment, arrays):
@@ -107,8 +107,10 @@ def cameras(folder, out):
     whole = {0x340: 13312 >> 8, 0x341: 13312 & 255, 0x346: 0, 0x347: 0, 0x34a: 0x17, 0x34b: 0xff, 0x34e: 0x06, 0x34f: 0, 0x40e: 0x06, 0x40f: 0}
     if not all(k in mode for k in whole):
         stop('the IMX906\'s mode is not the one known')
-    header(os.path.join(out, 'own_imx906.h'), 'the main camera, IMX906: start-up, 2048 x 1536 RAW10',
-           [('imx906_start', m.start()), ('imx906_2048x1536', {k: whole.get(k, v) for k, v in mode.items()})])
+    # its photographs: 4 pixels as one, over the same link; and every pixel, over a faster one (0x0552; over the other the sensor loses pieces of lines)
+    header(os.path.join(out, 'own_imx906.h'), 'the main camera, IMX906: start-up, 2048 x 1536, 4096 x 3072 and 8192 x 6144 RAW10',
+           [('imx906_start', m.start()), ('imx906_2048x1536', {k: whole.get(k, v) for k, v in mode.items()}),
+            ('imx906_4096x3072', m.mode(4096, 3072, 9410, _30e=0x04, _30f=0x0d)), ('imx906_8192x6144', m.mode(8192, 6144, _30e=0x05, _30f=0x52))])
     # the front one, as it is: 30 a second, D-PHY, four lanes of 1459 Mbit/s
     m = module('imx480')
     header(os.path.join(out, 'own_imx480.h'), 'the front camera, IMX480 (it says 0x0471): start-up, 2304 x 1728 RAW10',

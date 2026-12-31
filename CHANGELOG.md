@@ -25,6 +25,15 @@ On the OnePlus Ace 5, newest first. What was there before this phone:
 - An app that ends itself, or cannot be started, says why in the log
 - Battery statistics' service (PerfPowerServices) is let run: it was refused, and tried again every 20 seconds
 - To try, off by default: ten bits a colour on the display (`fb_ten=1`), the first step to HDR
+- Videos (H.264 and HEVC, up to 4K and ten bits) are decoded by the phone's own video chip, no longer by the processor, which has about half the work
+  with them (`vidc=0`: as before)
+- The flashlight works, from the lock screen and Control Center (add its button there), at the brightness chosen there; it goes off by itself after 30 seconds
+- Photographs of the main camera are made of 12 megapixels of the sensor's own, not of the preview's 3 made larger; sharper, and exposed for a shorter time where
+  the light allows it. In the dark, and with the 0.5x and front cameras, as before
+- The Camera opened by the lock screen's button stays at 1x
+- The screen no longer turns up while the flashlight is on (not tried on the phone yet)
+- A scan for networks while the Wi-Fi chip restarts no longer stops the kernel
+- The port is left to others: [where it stands, and what is next](Documentation/giuliac-handover.md)
 
 ## 2026-12-30
 

@@ -65,6 +65,7 @@ extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
 extern uint64_t kvtophys(vm_offset_t va);
 extern void flush_dcache64(addr64_t addr, unsigned count, int phys);
 extern bool hakios_touch_smmu_share(uint64_t iova, uint64_t l3, uint32_t *bank);
+extern bool hakios_touch_smmu_gigabyte(uint32_t n, uint64_t l2, uint32_t *bank);
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);
 #define say(...)                hakios_tl("cam65: " __VA_ARGS__)
 
@@ -462,24 +463,22 @@ pll0(void)
 	return true;
 }
 
-/* MM1 (the cameras' way to memory): the bus clock asked for 3 GB/s (dt camnoc-axi-min-ib-bw) */
+/*
+ * MM1, the cameras' way to memory and the video chip's (vidc_sm8650.c): a switch, not a bandwidth (Linux's interconnect/qcom/pineapple.c,
+ * enable_mask). Not taken away while a video is being decoded.
+ */
+extern bool hakios_vidc_is_on(void);
+
 static void
 bus_vote(bool on)
 {
-	const struct cmd_db_header *header = (const struct cmd_db_header *)db;
-	uint32_t size = hakios_board()->rpmh.cmd_db_size, unit, width, n;
-	unsigned slave = 0, length = 0;
-	const struct cmd_db_entry *entry = hakios_cmd_db_find(header, size, "MM1", CMD_DB_ANY, &slave);
-	const uint8_t *aux = entry != NULL ? hakios_cmd_db_data(header, size, slave, entry, &length) : NULL;
+	const uint32_t address = hakios_cmd_db_address((const struct cmd_db_header *)db, hakios_board()->rpmh.cmd_db_size, "MM1");
 
-	if (aux == NULL || length < 6) {
+	if (address == 0) {
 		say("MM1: not in the command database\n");
-		return;
+	} else if (on || !hakios_vidc_is_on()) {
+		(void)send(address, on ? 1u << 30 | 1u << 29 | 1 : 1u << 30, "MM1");
 	}
-	unit = (uint32_t)aux[0] | (uint32_t)aux[1] << 8 | (uint32_t)aux[2] << 16 | (uint32_t)aux[3] << 24;
-	width = (uint32_t)aux[4] | (uint32_t)aux[5] << 8;
-	n = unit != 0 ? (uint32_t)MIN(3000000000ull * width / 32 / unit, 0x3fff) : 1;
-	(void)send(entry->address, on ? 1u << 30 | 1u << 29 | MAX(n, 1u) << 14 | MAX(n, 1u) : 1u << 30, "MM1");
 }
 
 static bool
@@ -635,14 +634,16 @@ phy_rails(void)
 	return true;
 }
 
-/* CSIPHY 1, C-PHY, three trios (csiphy_3ph_v2_2_0_reg; datarate_220_2p5Gsps, for up to 2.5 Gsym/s, its standard channel); the settle
+/* CSIPHY 1, C-PHY, three trios (csiphy_3ph_v2_2_0_reg; datarate_220_2p5Gsps, for up to 2.5 Gsym/s, or FAST: _3p3Gsps, its standard channel); the settle
  * time of 33 ns the sensor's own file gives, in 5 ns */
 static bool
-phy_on_trios(void)
+phy_on_trios(bool fast)
 {
 	static const uint16_t trios[] = { 0x000, 0x400, 0x800 };
 	static const struct { uint16_t off; uint8_t value; } rate[] = {
 		{ 0x268, 0xf1 }, { 0x294, 0x01 }, { 0x278, 0x20 }, { 0x288, 0x20 }, { 0x26c, 0x05 }, { 0x28c, 0x37 }, { 0x270, 0x00 }, { 0x274, 0x03 },
+	}, faster[] = {
+		{ 0x278, 0x10 }, { 0x26c, 0x2d }, { 0x270, 0x01 }, { 0x274, 0x00 },
 	}, all[] = {
 		{ 0x204, 0x00 }, { 0x2e4, 0x00 }, { 0x2e8, 0x7f }, { 0x2ec, 0x7f }, { 0x218, 0x3e }, { 0x21c, 0x41 }, { 0x220, 0x41 }, { 0x224, 0x7f },
 		{ 0x228, 0x00 }, { 0x22c, 0x00 }, { 0x264, 0x01 }, { 0x244, 0xb2 }, { 0x310, 0x35 }, { 0x2bc, 0xd0 }, { 0x254, 0x00 }, { 0x240, 0x00 },
@@ -666,6 +667,9 @@ phy_on_trios(void)
 	for (unsigned l = 0; l < 3; l++) {
 		for (unsigned i = 0; i < sizeof(rate) / sizeof(rate[0]); i++) {
 			wr(phy + trios[l] + rate[i].off, rate[i].value);
+		}
+		for (unsigned i = 0; fast && i < sizeof(faster) / sizeof(faster[0]); i++) {
+			wr(phy + trios[l] + faster[i].off, faster[i].value);
 		}
 	}
 	delay_for_interval(10, NSEC_PER_USEC);
@@ -756,8 +760,22 @@ phy_on(void)
 	return true;
 }
 
+/* where the frames go: the four of the moving picture, or a photograph's two (full_take()) */
+static struct { uint32_t width, height, stride, size; uint64_t iova; } target;
+
 static void
-receiver_on(void)
+target_frames(void)
+{
+	target.width = FRAME_W;
+	target.height = FRAME_H;
+	target.stride = FRAME_STRIDE;
+	target.size = FRAME_SIZE;
+	target.iova = FRAME_IOVA;
+}
+
+/* (the first frame to the target's buffer N) */
+static void
+receiver_on(uint32_t n)
 {
 	wr(lite + CSID_TOP_CLEAR, 0xffffffff);
 	wr(lite + CSID_RX_CLEAR, 0x0fffffff);
@@ -779,7 +797,7 @@ receiver_on(void)
 	wr(lite + CSID_RX_CFG0, (sensor->phy + 1) << 20 |                                       /* (the CSIPHYs counted from 1) */
 	    (sensor->trios ? 1u << 24 | 0x210u << 4 | 2u : 0x3210u << 4 | 3u));                 /* C-PHY, 3 trios, or D-PHY, 4 lanes */
 	wr(lite + CSID_RX_CFG1, 1u);                            /* ECC */
-	wr(lite + CSID_RX_CAPTURE, 3u);
+	wr(lite + CSID_RX_CAPTURE, 0x2bu << 4 | 3u);            /* (the last line's header, for the log: its bytes) */
 	wr(lite + CSID_RDI0_CFG0, 0x2bu << 16 | 0xfu << 12 | 1u << 6 | 2u << 8);        /* VC 0, RAW10, as it comes */
 	wr(lite + 0x510, 1u << 3);                              /* (the frames' size measured, for the log) */
 	wr(lite + 0x580, 3);
@@ -788,14 +806,14 @@ receiver_on(void)
 	wr(lite + WM(0x18), 0);                                 /* packer: none */
 	wr(lite + WM(0x60), 1);
 	wr(lite + WM(0x64), 0xffffffff);
-	wr(lite + WM(0x0c), FRAME_H << 16 | FRAME_STRIDE / 16);
+	wr(lite + WM(0x0c), target.height << 16 | target.stride / 16);
 	wr(lite + WM(0x10), 0);
-	wr(lite + WM(0x14), FRAME_STRIDE);
+	wr(lite + WM(0x14), target.stride);
 	wr(lite + WM(0x30), 0);
 	wr(lite + WM(0x34), 1);
-	wr(lite + WM(0x04), (uint32_t)(FRAME_IOVA >> 8));       /* ("expanded_memory": addresses / 256) */
+	wr(lite + WM(0x04), (uint32_t)((target.iova + (uint64_t)n * target.size) >> 8));       /* ("expanded_memory": addresses / 256) */
 	wr(lite + WM(0x70), 0);
-	wr(lite + WM(0x08), (FRAME_STRIDE * FRAME_H + 0xfffu & ~0xfffu) >> 8);
+	wr(lite + WM(0x08), ((target.stride * target.height + 0xfffu) & ~0xfffu) >> 8);
 	wr(lite + WM(0x88), 11u << 8);
 	wr(lite + WM(0x00), 1);
 	wr(lite + CSID_RUP_AUP, 0x100010);
@@ -975,7 +993,8 @@ shoot(uint8_t address, const char *name, bool bars, bool big)
 
 	memset((void *)frame, FRAME_FILL, FRAME_BYTES);
 	flush_dcache64((addr64_t)frame, FRAME_BYTES, FALSE);
-	receiver_on();
+	target_frames();
+	receiver_on(0);
 	failed += !write8(address, 0x0600, 0);
 	failed += !write8(address, 0x0601, bars ? 2 : 0);       /* the sensor's test pattern: colour bars */
 	if (sensor->id == the_ultra_wide.id) {                        /* (the main one's table has its own 9410, 30 a second) */
@@ -1051,7 +1070,7 @@ frames(uint8_t address)
 		return;
 	}
 	bus_vote(true);
-	if (clocks() && network_on() && (sensor->trios ? phy_on_trios() : phy_on())) {
+	if (clocks() && network_on() && (sensor->trios ? phy_on_trios(false) : phy_on())) {
 		refused = tables(address);
 		say("the sensor's table: %u registers refused\n", refused);
 		uint32_t shots = 1, pause = 3;
@@ -1197,11 +1216,256 @@ sensor_light(uint8_t address, uint32_t lines, uint32_t gain, uint32_t frame_line
 	(void)write8(address, 0x0104, 0);
 }
 
+/* (cam65_full=0: none, 1: 12 million pixels only) */
+static uint32_t
+full_can(void)
+{
+	static uint32_t may = ~0u;
+
+	if (may == ~0u) {
+		may = 3;
+		PE_parse_boot_argn("cam65_full", &may, sizeof(may));
+	}
+	return sensor->id != the_main.id ? 0 : (may & 1 ? HAKIOS_CAMERA_CAN_FULL : 0) | (may & 2 ? HAKIOS_CAMERA_CAN_MOST : 0);
+}
+
 static void
 writer_to(uint32_t n)
 {
-	wr(lite + WM(0x04), (uint32_t)((FRAME_IOVA + (uint64_t)n * FRAME_SIZE) >> 8));
+	wr(lite + WM(0x04), (uint32_t)((target.iova + (uint64_t)n * target.size) >> 8));
 	wr(lite + CSID_RUP_AUP, 0x100010);
+}
+
+/*
+ * A photograph of more pixels than the moving picture has (HAKIOS_CAMERA_FULL): the sensor stopped, the registers changed that are other ones in its
+ * list of 4096 x 3072 or 8192 x 6144, one frame taken into memory of its own, and all of it back. The link is the same but for the last, which has a
+ * faster one: the line receiver is set up anew for it, and again after. The exposure is the moving picture's in time and gain.
+ */
+#define FULL_IOVA               0xc0000000ull   /* the bank's last gigabyte (the video chip has the two before it) */
+#define FULL_DROPPED            (1u << 19 | 1u << 18 | 1u << 2 | 1u << 1)       /* the path's: its buffer full, a frame dropped */
+#define FULL_SLOTS              64u             /* of 2 MB: two frames of every pixel */
+struct reg { uint16_t reg; uint8_t value; };
+#define LIST(l)                 (const struct reg *)(const void *)(l), sizeof(l) / sizeof((l)[0])
+static const struct full {
+	uint32_t width, height, line_ns, frame_lines;
+	const struct reg *list;
+	uint32_t count;
+	bool fast;                              /* over the faster link */
+} fulls[] = { { 4096, 3072, 4430, 9410, LIST(imx906_4096x3072), false }, { 8192, 6144, 5228, 6400, LIST(imx906_8192x6144), true } };
+
+enum { FULL_NONE, FULL_ASKED, FULL_READY, FULL_FAILED };
+static struct {
+	uint32_t ns, gain;                      /* (cam_lock) the exposure asked for (0: the moving picture's) */
+	int state, which, at;                   /* (cam_lock) which of fulls[]; in which of its two buffers it is */
+	bool read;                              /* it is being copied: its memory stays */
+	vm_offset_t va, l3, l2;
+	uint32_t bytes;
+	struct hakios_camera_frame head;
+} full;
+
+static bool
+full_memory(uint32_t bytes)
+{
+	uint64_t *l3, *l2;
+	uint32_t b;
+
+	if (full.va != 0 && full.bytes >= bytes) {
+		return true;
+	}
+	if (full.va != 0) {
+		(void)hakios_touch_smmu_gigabyte(3, 0, &b);
+		kmem_free(kernel_map, full.va, full.bytes);
+		full.va = 0;
+	}
+	if (full.l3 == 0 && (kmem_alloc(kernel_map, &full.l3, FULL_SLOTS * 0x1000, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS ||
+	    kmem_alloc(kernel_map, &full.l2, PAGE_SIZE, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS)) {
+		return false;
+	}
+	if (bytes > FULL_SLOTS << 21 ||
+	    kmem_alloc(kernel_map, &full.va, bytes, KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+		full.va = 0;
+		return false;
+	}
+	full.bytes = bytes;
+	flush_dcache64((addr64_t)full.va, bytes, FALSE);
+	l3 = (uint64_t *)full.l3;
+	l2 = (uint64_t *)full.l2;
+	for (uint32_t off = 0; off < FULL_SLOTS << 21; off += 0x1000) {
+		l3[off >> 12] = off < bytes ? kvtophys(full.va + off) | 3 | 1u << 6 | 3u << 8 | 1u << 10 : 0;
+	}
+	for (uint32_t i = 0; i < FULL_SLOTS; i++) {
+		l2[i] = kvtophys(full.l3 + i * 0x1000) | 3;
+	}
+	flush_dcache64((addr64_t)full.l3, FULL_SLOTS * 0x1000, FALSE);
+	flush_dcache64((addr64_t)full.l2, PAGE_SIZE, FALSE);
+	return hakios_touch_smmu_gigabyte(3, kvtophys(full.l2), &b);
+}
+
+/* (the camera is off: nothing writes there any more) */
+static void
+full_memory_off(void)
+{
+	uint32_t b;
+
+	lck_mtx_lock(&cam_lock);
+	while (full.read) {
+		(void)msleep(&full, &cam_lock, PZERO, "hakful", NULL);
+	}
+	full.state = FULL_NONE;
+	wakeup(&full);
+	lck_mtx_unlock(&cam_lock);
+	if (full.va != 0) {
+		(void)hakios_touch_smmu_gigabyte(3, 0, &b);
+		kmem_free(kernel_map, full.va, full.bytes);
+		full.va = 0;
+	}
+}
+
+/* from one list to another: what they have in common stays */
+static unsigned
+registers(uint8_t address, const struct reg *to, uint32_t to_count, const struct reg *from, uint32_t from_count)
+{
+	unsigned written = 0;
+
+	for (uint32_t i = 0; i < to_count; i++) {
+		bool same = false;
+
+		for (uint32_t k = 0; k < from_count && !same; k++) {
+			same = from[k].reg == to[i].reg && from[k].value == to[i].value;
+		}
+		if (!same) {
+			written += write8(address, to[i].reg, to[i].value) ? 1 : 0x10000;
+		}
+	}
+	return written;
+}
+
+/* (cam65_try=1, a test: every second photograph is written by frames, not by lines; and all is told of each) */
+static uint32_t full_try;
+
+static void
+full_told(void)
+{
+	say("ios: the receiver %#x, long packets %#x %#x, unmapped %#x %#x, short %#x %#x; path %#x, measured %#x %#x %#x\n", rd(lite + CSID_RX_STATUS),
+	    rd(lite + CSID_RX_LONG), rd(lite + CSID_RX_LONG + 4), rd(lite + CSID_RX_UNMAPPED), rd(lite + CSID_RX_UNMAPPED + 4), rd(lite + 0x218), rd(lite + 0x21c),
+	    rd(lite + CSID_RDI0_STATUS), rd(lite + CSID_RDI0_MEASURE), rd(lite + CSID_RDI0_MEASURE + 4), rd(lite + CSID_RDI0_MEASURE + 8));
+	say("ios: the writer: violation %#x, size %#x, interrupts %#x, set to %#x %#x %#x %#x, at %#x %#x %#x %#x, state %#x %#x; bank fault %#x\n",
+	    rd(lite + IFE_VIOLATION), rd(lite + IFE_SIZE_VIOLATION), rd(lite + 0x1228), rd(lite + WM(0x00)), rd(lite + WM(0x04)), rd(lite + WM(0x0c)),
+	    rd(lite + WM(0x14)), rd(lite + WM(0x78)), rd(lite + WM(0x7c)), rd(lite + WM(0x80)), rd(lite + WM(0x84)), rd(lite + WM(0x8c)), rd(lite + WM(0x90)),
+	    rd(context + 0x58));
+}
+
+static void
+full_take(uint8_t address, uint32_t lines, uint32_t gain)
+{
+	const struct full *w = &fulls[full.which];
+	uint32_t tries = 0, path = 0;
+	const uint32_t stride = w->width * 5 / 4, size = (stride * w->height + 0x1fffffu) & ~0x1fffffu;
+	uint32_t full_lines, frame_lines;
+	uint32_t skip = 0, bars = 0, there = 0, back = 0, overflow = 0, at = 0;
+	uint64_t began = mach_absolute_time(), end, ns;
+	int current = -1, taken = -1;
+
+	PE_parse_boot_argn("cam65_skip", &skip, sizeof(skip));         /* (cam65_skip=N: not the first frame but the one N later) */
+	PE_parse_boot_argn("cam65_try", &tries, sizeof(tries));
+	full_lines = (uint32_t)((uint64_t)lines * sensor->line_ns / w->line_ns);
+	if (full.ns != 0 && full.gain != 0) {
+		full_lines = MIN(MAX(full.ns / w->line_ns, 8u), full_lines);    /* (never longer than the moving picture's) */
+		gain = MIN(MAX(full.gain, GAIN_UNITY), GAIN_MOST);
+	}
+	frame_lines = MAX(w->frame_lines, full_lines + sensor->margin);
+	(void)write8(address, 0x0100, 0);
+	ms(5);
+	receiver_off();
+	if (full_memory(2 * size)) {
+		if (w->fast) {
+			(void)phy_on_trios(true);
+		}
+		there = registers(address, w->list, w->count, LIST(imx906_2048x1536));
+		target.width = w->width;
+		target.height = w->height;
+		target.stride = stride;
+		target.size = size;
+		target.iova = FULL_IOVA;
+		receiver_on(0);
+		if (tries != 0 && full_try++ % 2 != 0) {
+			/* (by frames: what comes is written one after another, whatever its lines -- to see what a wrong list gives) */
+			wr(lite + WM(0x0c), 0xffff);
+			wr(lite + WM(0x14), 0xffff);
+			wr(lite + WM(0x00), 1u << 16 | 1u);
+		}
+		sensor_light(address, full_lines, gain, frame_lines);
+		if (PE_parse_boot_argn("cam65_bars", &bars, sizeof(bars)) && bars != 0) {
+			(void)write8(address, 0x0601, 2);       /* (cam65_bars=1, a test: the sensor's own colour bars) */
+		}
+		(void)write8(address, 0x0100, 1);
+		ms(10);
+		writer_to(1);
+		clock_interval_to_deadline((uint32_t)((uint64_t)frame_lines * w->line_ns / 1000000) * (skip + 3) + 200, NSEC_PER_MSEC, &end);
+		while (taken < 0 && mach_absolute_time() < end) {
+			int n;
+
+			at = rd(lite + WM(0x78));
+			n = at == (uint32_t)(FULL_IOVA >> 8) ? 0 : at == (uint32_t)((FULL_IOVA + size) >> 8) ? 1 : -1;
+			overflow |= rd(lite + IFE_OVERFLOW);
+			path |= rd(lite + CSID_RDI0_STATUS);
+			if (n >= 0 && n != current) {
+				if (current >= 0 && skip-- == 0) {
+					taken = current;        /* (the next has begun: this one is whole) */
+				} else if (current >= 0) {
+					writer_to((uint32_t)current);
+				}
+				current = n;
+			}
+			ms(1);
+		}
+		/* (lines left out where memory did not keep up: not a picture) */
+		overflow |= path & FULL_DROPPED | (rd(lite + IFE_SIZE_VIOLATION) & 1) << 31;
+		if (taken < 0 || overflow != 0 || tries != 0) {
+			full_told();
+		}
+		(void)write8(address, 0x0100, 0);
+		ms(5);
+		receiver_off();
+		back = registers(address, LIST(imx906_2048x1536), w->list, w->count);
+		if (w->fast) {
+			(void)phy_on_trios(false);
+		}
+		if (bars != 0) {
+			(void)write8(address, 0x0601, 0);
+		}
+	}
+	absolutetime_to_nanoseconds(mach_absolute_time() - began, &ns);
+	say("ios: a frame of %u x %u: %s, in %llu ms; %u and %u registers, overflow %#x, writer %#x, packets %u, CRC errors %u; %u lines, gain %u\n", w->width, w->height,
+	    taken >= 0 && overflow == 0 ? "taken" : "NOT TAKEN", ns / 1000000, there, back, overflow, at, rd(lite + CSID_RX_PACKETS), rd(lite + CSID_RX_CRC),
+	    full_lines, gain);
+	lck_mtx_lock(&cam_lock);
+	full.at = taken;
+	full.state = taken >= 0 && overflow == 0 ? FULL_READY : FULL_FAILED;
+	if (full.state == FULL_READY) {
+		struct hakios_camera_frame *m = &full.head;
+
+		*m = meta[newest >= 0 ? newest : 0];
+		memcpy(m->magic, HAKIOS_CAMERA_MAGIC, sizeof(m->magic));
+		m->header_bytes = sizeof(*m);
+		m->width = w->width;
+		m->height = w->height;
+		m->stride = stride;
+		m->format = 1;
+		m->black = 64;
+		m->sequence = sequence;
+		m->time = mach_absolute_time();
+		m->exposure_lines = full_lines;
+		m->line_ns = w->line_ns;
+		m->gain = gain;
+		m->gain_unity = GAIN_UNITY;
+		m->gain_max = GAIN_MOST;
+		m->frame_lines = frame_lines;
+		m->sensor = number;
+		m->sweep = 0;
+	}
+	wakeup(&full);
+	lck_mtx_unlock(&cam_lock);
 }
 
 /* the frames, while the device is open: the writer has one frame, the next one is given to it as soon as it begins */
@@ -1222,7 +1486,8 @@ stream_frames(uint8_t address)
 	}
 	newest = -1;
 	lck_mtx_unlock(&cam_lock);
-	receiver_on();                                          /* (to frame 0) */
+	target_frames();
+	receiver_on(0);
 	sensor_light(address, lines, gain, frame_lines);
 	(void)write8(address, 0x0100, 1);
 	ms(10);
@@ -1277,6 +1542,31 @@ stream_frames(uint8_t address)
 			sensor_light(address, lines, gain, frame_lines);
 		}
 
+		if (full.state == FULL_ASKED && !sweep.on) {
+			int first = -1, second = -1;
+
+			full_take(address, lines, gain);
+			lck_mtx_lock(&cam_lock);
+			for (uint32_t i = 0; i < FRAMES; i++) {
+				if (state[i] != HELD) {
+					state[i] = first < 0 || second < 0 ? WRITING : FREE;
+					second = first >= 0 && second < 0 ? (int)i : second;
+					first = first < 0 ? (int)i : first;
+				}
+			}
+			newest = -1;
+			lck_mtx_unlock(&cam_lock);
+			target_frames();
+			receiver_on((uint32_t)MAX(first, 0));
+			sensor_light(address, lines, gain, frame_lines);
+			(void)write8(address, 0x0100, 1);
+			ms(10);
+			writer_to((uint32_t)MAX(second, 0));
+			current = -1;
+			last = mach_absolute_time();
+			continue;
+		}
+
 		if (rd(lite + IFE_OVERFLOW) != 0) {
 			overflows++;
 			wr(lite + 0x1260, 1);
@@ -1317,7 +1607,7 @@ stream_frames(uint8_t address)
 				m->sensor = number;
 				m->upside_down = sensor->id == the_front.id;     /* (as the owner saw it: camera_isp.c turns it half round) */
 				m->focus = sweep.on ? sweep.seen : lens_at;
-				m->can = lens_at != HAKIOS_CAMERA_NO_FOCUS ? HAKIOS_CAMERA_CAN_SWEEP : 0;
+				m->can = (lens_at != HAKIOS_CAMERA_NO_FOCUS ? HAKIOS_CAMERA_CAN_SWEEP : 0) | full_can();
 				m->sweep = (uint8_t)lens_sweep_says(&sweep);
 				strlcpy(m->chip, sensor->chip, sizeof(m->chip));
 				m->darwin_back = SENSOR_BACK;
@@ -1398,6 +1688,7 @@ device_thread(__unused void *arg, __unused wait_result_t w)
 			wakeup(&sequence);
 		}
 		power_off();
+		full_memory_off();
 		lck_mtx_lock(&cam_lock);
 		newest = -1;
 		lck_mtx_unlock(&cam_lock);
@@ -1447,6 +1738,43 @@ seen_by(int pid)
 	return &who[at].seen;
 }
 
+/* the frame of more pixels, once it is there: read once */
+static int
+full_read(struct uio *uio)
+{
+	struct timespec most = { 3, 0 };
+	size_t bytes;
+	int error;
+
+	lck_mtx_lock(&cam_lock);
+	while (full.state == FULL_ASKED && !fault && wanted) {
+		if (msleep(&full, &cam_lock, PCATCH, "hakful", &most) != 0) {
+			break;
+		}
+	}
+	bytes = (size_t)full.head.stride * full.head.height;
+	if (full.state != FULL_READY || full.read || (size_t)uio_resid(uio) < sizeof(full.head) + bytes) {
+		full.state = full.state == FULL_READY ? FULL_READY : FULL_NONE;
+		lck_mtx_unlock(&cam_lock);
+		return ENODATA;
+	}
+	full.read = true;
+	lck_mtx_unlock(&cam_lock);
+	error = uiomove((caddr_t)&full.head, sizeof(full.head), uio);
+	if (error == 0) {
+		const vm_offset_t from = full.va + (uint32_t)full.at * (full.bytes / 2);
+
+		flush_dcache64((addr64_t)from, (unsigned)bytes, FALSE);
+		error = uiomove((caddr_t)from, (int)bytes, uio);
+	}
+	lck_mtx_lock(&cam_lock);
+	full.read = false;
+	full.state = FULL_NONE;
+	wakeup(&full);
+	lck_mtx_unlock(&cam_lock);
+	return error;
+}
+
 static int
 cam_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 {
@@ -1456,6 +1784,9 @@ cam_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 	int n, error, pid = proc_selfpid();
 	size_t bytes;
 
+	if (uio_offset(uio) == HAKIOS_CAMERA_FULL_AT) {
+		return full_read(uio);
+	}
 	lck_mtx_lock(&cam_lock);
 	while (!fault && (newest < 0 || (!header_only && sequence == *seen_by(pid)))) {
 		if (msleep(&sequence, &cam_lock, PCATCH, "hakcam", &second) != 0) {
@@ -1513,6 +1844,23 @@ cam_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 			say("ios: sensor %u asked for\n", c.a);
 		}
 		number_asked = c.a;
+		lck_mtx_unlock(&cam_lock);
+	}
+	if (c.command == HAKIOS_CAMERA_FULL) {
+		const uint32_t need = c.a == 1 ? HAKIOS_CAMERA_CAN_FULL : c.a == 2 ? HAKIOS_CAMERA_CAN_MOST : 0;
+
+		if (need == 0 || !(full_can() & need)) {
+			return ENODEV;
+		}
+		lck_mtx_lock(&cam_lock);
+		if (full.state == FULL_ASKED || full.read || newest < 0) {
+			lck_mtx_unlock(&cam_lock);
+			return EBUSY;
+		}
+		full.which = (int)c.a - 1;
+		full.ns = c.b;
+		full.gain = c.c;
+		full.state = FULL_ASKED;
 		lck_mtx_unlock(&cam_lock);
 	}
 	if (c.command == HAKIOS_CAMERA_FOCUS) {
@@ -1676,7 +2024,7 @@ power_on(uint8_t *address)
 		return false;
 	}
 	bus_vote(on_bus = true);
-	if (!clocks() || !network_on() || !(sensor->trios ? phy_on_trios() : phy_on())) {
+	if (!clocks() || !network_on() || !(sensor->trios ? phy_on_trios(false) : phy_on())) {
 		return false;
 	}
 	refused = tables(*address);

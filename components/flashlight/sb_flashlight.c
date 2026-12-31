@@ -11,7 +11,7 @@
  *  - On iOS 27 Control Center's flashlight is a slider module and the lock screen's a quick action; both decide on/off from
  *    -[SBUIFlashlightController level], which here never read 0, so every tap meant "off". ONE truth here, `lit`: level
  *    reads 0 while off; setLevel: / turnFlashlightOn/OffForReason: switch the light through our AVFlashlight (power on +
- *    level 1, or level 0 + power off) and then let Apple's code update the module and the island; a _turnPowerOff while
+ *    the level asked for -- it was always the most until 2026-12-31 -- or level 0 + power off) and then let Apple's code update the module and the island; a _turnPowerOff while
  *    lit is a stray one and is swallowed; the controller is always available.
  *  - The older button module (CCUIFlashlightModuleViewController, FlashlightModule.bundle, loaded when Control Center first
  *    needs it: looked for every 2 s): its tap drives the AVFlashlight the same way, and it is always told "available" (the
@@ -79,6 +79,21 @@ fl_replace(Class cls, const char *name, IMP mine, IMP *orig)
 
 static id own_flashlight;               /* the AVFlashlight made here (kept: retained by hand) */
 static bool lit;
+/*
+ * The level the light has when it is on: Apple's 1 (low), 2 (medium), 3 (bright) and 4 (very bright), and what of the light's most each is here. Medium
+ * until the controller says what it was left at.
+ */
+#define LEVELS  4
+static unsigned long long level_on = 2;
+static const float level_light[LEVELS + 1] = { 0, 0.2f, 0.4f, 0.7f, 1.0f };
+
+static void
+level_take(unsigned long long level)
+{
+	if (level != 0) {
+		level_on = level > LEVELS ? LEVELS : level;
+	}
+}
 
 static id
 controller_flashlight(id controller)
@@ -96,7 +111,7 @@ shared_controller(void)
 	return cls != Nil ? MSG(id, Class, SEL)(cls, sel_registerName("sharedInstance")) : nil;
 }
 
-/* the light on (power + level 1) or off (level 0 + power off) through an AVFlashlight */
+/* the light on (power + level_on's) or off (level 0 + power off) through an AVFlashlight */
 static void
 av_power(id av, bool on)
 {
@@ -107,8 +122,8 @@ av_power(id av, bool on)
 	}
 	if (on) {
 		BOOL p = MSG(BOOL, id, SEL, id *)(av, sel_registerName("turnPowerOnWithError:"), &error);
-		BOOL l = MSG(BOOL, id, SEL, float, id *)(av, sel_registerName("setFlashlightLevel:withError:"), 1.0f, &error);
-		fl_say("on (power %d, level %d)", p, l);
+		BOOL l = MSG(BOOL, id, SEL, float, id *)(av, sel_registerName("setFlashlightLevel:withError:"), level_light[level_on], &error);
+		fl_say("on at level %llu of %d (power %d, level %d)", level_on, LEVELS, p, l);
 	} else {
 		MSG(BOOL, id, SEL, float, id *)(av, sel_registerName("setFlashlightLevel:withError:"), 0.0f, &error);
 		MSG(void, id, SEL)(av, sel_registerName("turnPowerOff"));
@@ -157,7 +172,7 @@ my_level(id self, SEL cmd)
 {
 	unsigned long long v = ((unsigned long long (*)(id, SEL))orig_level)(self, cmd);
 
-	return !lit ? 0 : v != 0 ? v : 1;
+	return !lit ? 0 : v != 0 ? v : level_on;
 }
 
 static void
@@ -165,6 +180,7 @@ my_set_level(id self, SEL cmd, unsigned long long level)
 {
 	fl_say("setLevel %llu (was %s)", level, lit ? "on" : "off");
 	lit = level != 0;
+	level_take(level);
 	av_power(own_flashlight, lit);
 	((void (*)(id, SEL, unsigned long long))orig_set_level)(self, cmd, level);
 }
@@ -172,9 +188,22 @@ my_set_level(id self, SEL cmd, unsigned long long level)
 static void
 my_on_for(id self, SEL cmd, id reason)
 {
+	unsigned long long before;
+
 	lit = true;
+	if (orig_level != NULL) {
+		level_take(((unsigned long long (*)(id, SEL))orig_level)(self, sel_registerName("level")));
+	}
 	av_power(own_flashlight, true);
+	before = level_on;
 	((void (*)(id, SEL, id))orig_on_for)(self, cmd, reason);
+	/* (the controller knows only now which level it was left at) */
+	if (orig_level != NULL) {
+		level_take(((unsigned long long (*)(id, SEL))orig_level)(self, sel_registerName("level")));
+	}
+	if (level_on != before) {
+		av_power(own_flashlight, true);
+	}
 }
 
 static void

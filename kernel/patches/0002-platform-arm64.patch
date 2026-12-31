@@ -2277,7 +2277,7 @@ diff --git a/pexpert/arm/pe_bootargs.c b/pexpert/arm/pe_bootargs.c
 +	{ "giuliac",
 +	  "metal_m2v=1 fb_double=1 fb_hz=120 fb_scan=2 fb_flip=1 m2v_tele=0 m2v_block=16 m2v_pools=96 backlight_dma=1 "
 +	  "gpu7_frame_us=2500 park_small=1 cpu_cap=3200 cpu_gov=1 thermal=1 th_gtrip=850 th_gclear=770 th_period_ms=300 fast_cores=0x1c spare_cores=0x80 "
-+	  "cpu_boost=2300 cpu_burst=2300 cpu_prime=2500 cpu_heavy=2700 "
++	  "cpu_boost=2300 cpu_burst=2300 cpu_prime=2500 cpu_heavy=2700 vidc=4 "
 +	  "siri_look=0 syna_pins=0 vbat=1 metal_procs=MercuryPosterExtension "
 +	  "adsp=1 spk=1 adsp_mic_ios=2 voice_audio=1 haptic=5 bt=2 cadetach=0 gpu_scale=1 frpc=1 ssc=3 cell=1 ir=4 "
 +	  "exec_deny=none" },

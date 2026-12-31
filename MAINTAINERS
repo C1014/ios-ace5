@@ -44,6 +44,15 @@ T:	workbench/guard_test.c
 D:	Documentation/drivers.md
 K:	speaker-aw88261, mic-wcd938x, adsp; sound=, adsp=
 
+VIDEO
+F:	drivers/board/vidc_sm8650.c
+F:	include/board/vidc.h
+F:	components/video/
+F:	tools/giuliac/vidc-clips.py
+T:	workbench/hwdec_test.c
+D:	arch/arm64/boot/dts/giuliac/README.md
+K:	vidc=, /dev/hakios-vidc
+
 BACKLIGHT AND BRIGHTNESS
 F:	drivers/board/backlight.c
 F:	drivers/board/backlight_core.h

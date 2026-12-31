@@ -30,7 +30,7 @@ folder() {      # FOLDER NAMES...: those files of a folder of the phone's, at th
 	root "cd $d && find $list -type f -exec sha256sum {} +" | tr -d '\r' | sed 's#  \./#  #; s#  #  ./#' | sort -k2 | cmp -s - "$OUT$d/.sums" || die "$d: a file did not come over whole"
 	echo "  $d: $(wc -l < "$OUT$d/.sums") files"; rm "$OUT$d/.sums"
 }
-folder /vendor/firmware gmu_gen70900.bin gen70900_sqe.fw gen70900_zap.mbn
+folder /vendor/firmware gmu_gen70900.bin gen70900_sqe.fw gen70900_zap.mbn vpu33_4v.mbn
 folder /vendor/firmware_mnt/image 'adsp.mdt adsp.b* adsp_dtb.*'
 folder /vendor/firmware_mnt/image/kiwi amss20.bin phy_ucode20.elf
 folder /odm/etc/wifi/kiwi 'bdwlan.* regdb.bin'

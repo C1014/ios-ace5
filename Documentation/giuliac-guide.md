@@ -34,11 +34,11 @@ Apps come as decrypted IPAs of your own. This version has **no tools for downloa
 
 | | |
 |---|---|
-| Works | screen at 120 Hz and touch, the GPU, Wi-Fi, Bluetooth, calls, texts, mobile data, speakers and microphones, haptics, battery, rotation, compass, auto-brightness, True Tone, Night Shift, three cameras (1x with autofocus, 0.5x, front), screen recording, video playback, the infrared transmitter (the app IR Remote; only its fan has been tried), installing decrypted IPAs (hold the Home Screen, "+" or "Edit", Install IPA) |
+| Works | screen at 120 Hz and touch, the GPU, Wi-Fi, Bluetooth, calls, texts, mobile data, speakers and microphones, haptics, battery, rotation, compass, auto-brightness, True Tone, Night Shift, three cameras (1x with autofocus and 12 megapixel photos, 0.5x, front), the flashlight (30 seconds at a time), screen recording, video playback on the phone's own video chip, the infrared transmitter (the app IR Remote; only its fan has been tried), installing decrypted IPAs (hold the Home Screen, "+" or "Edit", Install IPA) |
 | Built in, not tried on this phone | GPS |
 | Works, with a catch | the first two or three minutes after a start: iOS indexes the apps' shortcuts then, one core is busy and the phone gets warm |
 | To try | ten bits a colour on the display (`fb_ten=1`, off by default): smoother gradients. HDR video is shown as ordinary video |
-| Does not | signing in to an Apple Account (Apple wants an activation that needs an iPhone's security chip: so no iCloud, iMessage, FaceTime, or App Store downloads), protected video, Face ID and passcode security (there is no Secure Enclave), the flashlight, image stabilisation, 12 and 50 megapixel photos |
+| Does not | signing in to an Apple Account (Apple wants an activation that needs an iPhone's security chip: so no iCloud, iMessage, FaceTime, or App Store downloads), protected video, Face ID and passcode security (there is no Secure Enclave), the flash for photos, image stabilisation, 50 megapixel photos |
 
 ## What you need
 
@@ -66,6 +66,7 @@ It says what it is about to do and asks. In order:
 
 Built the first alpha by hand already? `git pull` in `ios-ace5`, then `ios-ace5/install.sh --phone-files phone-files --ipsw FILE`: it uses what is there, a `theos` of your
 own included, and asks before it updates iOS on the phone. Your apps and data in iOS stay.
+Files copied before 2026-12-31 have no firmware for the video chip: videos then play as they did, on the processor. Leave `--phone-files` out once, with the phone in Android, and they are copied anew.
 
 Stop it whenever you like and start it again: it goes on where it was. `install.sh check` only looks at the computer, `build` stops before the phone is
 written to, `phone` does only that part, `start` starts iOS from the computer. What it did is in `logs/install.log`.
@@ -128,5 +129,6 @@ From then on "restart to recovery" starts iOS and a normal restart Android. Volu
 A report helps with your Android version, the step, and the last lines of the log. **Look through a log before you post it**: it can hold network names,
 phone numbers and addresses.
 
+Its maker has left the port to others: [where it stands, and what is next](giuliac-handover.md).
 How it works inside, and what was found on the way: [the board's notes](../arch/arm64/boot/dts/giuliac/README.md).
 Everybody's work this stands on: [NOTICE.md](../NOTICE.md).

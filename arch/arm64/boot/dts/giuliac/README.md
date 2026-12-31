@@ -95,7 +95,7 @@ start stays Android's, no slot is switched, no other firmware touched. Android's
 - WebGL 2 (Windy.com's map): Safari's ANGLE makes no such context below GPU family Apple 4, and the driver says Apple 3. ANGLE alone is told 4.
 - `remote_touch=1` and `fastboot oem touch X0 Y0 X1 Y1 MS`: a finger from the PC, for tests with nobody at the phone.
 
-## Still to do
+## Still to do (as of 2026-12-28; today: [the handover](../../../../../Documentation/giuliac-handover.md))
 
 - GPU: Adreno 750. The drivers here are for the A660 family and the Adreno 840; without one iOS draws in software.
 - Touch: synaptics.c now has this phone's wiring beside the Xiaomi's (syna_wirings[]) and reads the report's layout from the chip.
@@ -231,6 +231,60 @@ The same swipes, the two ways in turn every 6 s of one run (`cpu_ab=6`), before 
 11.4 and 6.6 mJ a frame, 87.9 and 88.2 % of the frames on time (48 s of each); Calendar 11.0 and 10.3 mJ a frame, 79.7 and 81.0 % on time (24 s of each). The processors
 alone, reckoned from their load (`tl: e` in the log, every 10 s): not measured, and without leakage and the rest of the chip.
 
+## The video chip (2026-12-31)
+
+H.264 and HEVC are decoded by the SM8650's own codec ("Iris33", `drivers/board/vidc_sm8650.c`, `vidc=4`, the default), no longer by FFmpeg on the
+processors. Its firmware is the phone's own (`vpu33_4v.mbn` from the vendor partition, `pull-phone.sh`); without the file, or for what it does not take
+(interlaced H.264, over 4096 pixels), or after an error of its own, FFmpeg decodes as before. `/private/var/tmp/hwdec-off` keeps programs off it.
+
+Through VideoToolbox, as an application has it (`rc.jobs.video`), every picture the same as FFmpeg's, bit for bit:
+
+| | to decode one | to copy it into iOS's surface |
+|---|---|---|
+| H.264 1280 x 720 | 1.7 ms | 0.3 ms |
+| H.264 1920 x 1080 | 3.3 ms | 0.6 ms |
+| HEVC 3840 x 2160, ten bits | 5.3 ms | 3.6 ms |
+
+videocodecd's processor time for the same 720p stream: 2.2 to 2.4 s in 10, with FFmpeg 4.0 (H.264) to 6.9 (HEVC).
+
+What it took, each found the hard way (a block touched without power, or a bus left waiting, ends in Qualcomm's crash mode, USB 05c6:900e:
+`fastboot` does not see the phone until it is restarted):
+
+- **The SMMU bank is shared** with the touch screen, the Wi-Fi chip and the cameras. Without `SCTLR.HUPCF` one device's fault stops everybody's
+  accesses: a stray write of the video chip's had silenced the Wi-Fi.
+- **The queues are uncached.** The chip's "read" lies beside our "write" in one line of the cache.
+- **Its power stays on once it is.** The codec itself is off between pictures by the firmware's hand (its GDSC is given to the hardware, as Android
+  does), and with nobody decoding for three seconds all its clocks and the PLL stop. The controller's GDSC, once off, never went on again.
+- **A line's length is told in pixels**, not in bytes: ten bits said in bytes went past the picture's end.
+- The live log is one to three seconds behind when the phone goes down: the last line in it is not the last thing that happened.
+
+VP9 decodes too (`vidc=3`), but iOS does not ask for it here. YouTube's HDR is not switched on by this.
+
+## The flashlight (2026-12-31)
+
+The PM8350C's flash LED (`torch=3` in the loader's line: it tells iOS that there is a flash), at Android's 125 mA at most and 30 s at a time. It is on the
+lock screen. Control Center keeps the layout it was first given, without one: hold an empty place, "Add a Control", Flashlight.
+
+Its brightness is iOS's: SpringBoard's four levels are 0.2, 0.4, 0.7 and all of those 125 mA (components/flashlight/sb_flashlight.c). While it is on, and a second
+after, iOS is told of the light there was before (`ssc_light_told()`, drivers/board/ssc_sm8850.h): it raised the screen from 430 to 860 of 1000 within two seconds
+of the light coming on, most likely for what the sensor under the screen saw of it. Not tried on the phone yet; the log says what the sensor saw.
+
+## Photographs of the main camera (2026-12-31)
+
+The preview is the IMX906 at 2048 x 1536 (sixteen pixels as one). For a photograph the sensor goes to 4096 x 3072 for one frame and back
+(`HAKIOS_CAMERA_FULL`, camera_sm8650.c `full_take()`); the preview stands for some 0.3 s. Every pixel, 8192 x 6144, can be taken the same way (a: 2, 0.35 s).
+
+- Both lists are the phone's own (`com.qti.sensormodule.sunny_imx906.bin`, by tools/giuliac/phone-tables.py). The 12 million pixels come over the preview's link. The 50 million
+  need their own, faster one (0x0552, the line receiver's settings for 3.3 Gsym/s) and their own line length, 11424: with any other the sensor leaves out
+  pieces of 512 pixels, sends fewer lines, and every checksum is right.
+- The frames go to memory of their own, the last gigabyte of the bank the cameras share with touch and Wi-Fi, and are read apart from the preview's
+  (`HAKIOS_CAMERA_FULL_AT`).
+- The shutter (components/camera/src/camera_device.c `full_frame()`) takes the 12 million up to a gain of 16; darker, or when no frame comes, the preview's. It is exposed for
+  1/60 s where that takes no more gain than 8. The picture is made in camera_isp.c `isp_render_still_nv12()`.
+- iOS's file is 12 megapixels either way: this image has the iPhone 11's camera description only.
+- To test without a scene: `cam65_bars=1` puts the sensor's own colour bars in (`darwin/userland/rc.jobs.full`, `rc.jobs.photo`). A "1" or "2" in
+  `/private/var/tmp/camera-full` takes 12 or 50 million in any light and tells the photograph's colours in the log.
+
 ## The display dark: the doze (2026-12-31)
 
 The screen never went off by itself: `noautolock=1`, from the first days, was still among the default boot arguments. It is an option for tests now.
@@ -277,7 +331,7 @@ either way. What was compared is the processors' time.
   (`tenBitsStay()`; `surface_l10r=0`: as before).
 - Open: a flicker the user sees at
   29 December and 29 January in Calendar, rough wallpaper animation.
-- Not here yet: modem, cameras, microphone, motion and light sensors, flashlight.
+- Not here yet on that day: modem, cameras, microphone, motion and light sensors, flashlight.
 
 ## Sound and the battery level (2026-12-28)
 

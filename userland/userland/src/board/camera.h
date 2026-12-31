@@ -52,6 +52,9 @@ struct hakios_camera_frame {
 #define HAKIOS_CAMERA_NO_FOCUS 0xffffffffu
 #define HAKIOS_CAMERA_NONE     0xff
 #define HAKIOS_CAMERA_CAN_SWEEP 1u     /* the kernel sweeps this camera's lens itself */
+#define HAKIOS_CAMERA_CAN_FULL  2u     /* HAKIOS_CAMERA_FULL: a frame of more pixels than these ... */
+#define HAKIOS_CAMERA_CAN_MOST  4u     /* ... and one of every pixel the sensor has */
+#define HAKIOS_CAMERA_FULL_AT   (1 << 20)      /* the offset a pread() has it from: waits for it; ENODATA: there is none, or it did not come */
 
 enum {
 	HAKIOS_CAMERA_EXPOSURE = 1,    /* a: lines, b: gain, c: frame lines (0: the shortest that holds the exposure) */
@@ -62,6 +65,8 @@ enum {
 	HAKIOS_CAMERA_FOCUS = 4,       /* the lens to a: 0 (the furthest) to 1023, from the next frame or so (and a sweep ends there) */
 	HAKIOS_CAMERA_SWEEP = 5,       /* the lens from a to b in steps of c, a step as soon as a frame was taken with it at rest; meanwhile twice
 	                                 * the frames a second, their exposure as near the last one asked for as that allows */
+	HAKIOS_CAMERA_FULL = 6,        /* one frame of more pixels, a: 1 or 2 (HAKIOS_CAMERA_CAN_FULL, _MOST), exposed b ns with gain c (0: as these are); they
+	                                 * stop for it, some 0.2 s. It is read apart (HAKIOS_CAMERA_FULL_AT) */
 };
 
 struct hakios_camera_command {

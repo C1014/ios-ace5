@@ -575,6 +575,12 @@ static const struct cdevsw torch_cdevsw = {
 	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
 };
 
+bool
+hakios_torch_lit(void)
+{
+	return __atomic_load_n(&lit, __ATOMIC_RELAXED);
+}
+
 static uint64_t
 now_ms(void)
 {

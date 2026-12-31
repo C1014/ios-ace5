@@ -205,6 +205,11 @@ hakios_drivers_init(void)
 
 		hakios_camera_sm8650_init();
 	}
+	{
+		extern void hakios_vidc_init(void);             /* (giuliac) board/vidc_sm8650.c, vidc=N */
+
+		hakios_vidc_init();
+	}
 	hakios_vbat_init();  /* boot-arg vbat=1: popsicle's battery level from its voltage (after the buttons' SPMI lock exists) */
 	hakios_usbmux_init(); /* SM8850 DWC3 Apple Mode 1 (0x05AC:0x12A8) /dev/hakios-usbmux */
 	hakios_soccp_init(); /* boot-arg soccp=1: popsicle's SoCCP GLINK/battmgr probe (opt-in) */

@@ -9,7 +9,8 @@
 
 	// Nothing yet: a feature is listed once its driver has been seen to work on this board
 	// (Documentation/porting.md goes through them in the order to try).
-	features = "cpufreq-epss", "buttons-pmic", "touch-s3910", "gpu-gen7", "display-scan", "wifi-kiwi", "haptic-pm8550b", "bluetooth-wcn-uart";           // looks and raises the cores' speed only with cpufreq=1
+	features = "cpufreq-epss", "buttons-pmic", "touch-s3910", "gpu-gen7", "display-scan", "wifi-kiwi", "haptic-pm8550b", "bluetooth-wcn-uart",
+		"torch-pm8350c";           // looks and raises the cores' speed only with cpufreq=1
 
 	// The panel: qcom,mdss_dsi_panel_AA577_P_3_A0020_dsc_cmd ("AA577 P 3 A0020 dsc cmd mode panel")
 	backlight {

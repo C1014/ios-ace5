@@ -1,0 +1,6 @@
+/hakios/bin/rwtouch wait 45
+/hakios/bin/torch_test 2
+/hakios/bin/vt_test /hakios/fw/vidc_test3.bin 5
+/hakios/bin/vt_test /hakios/fw/vidc_test4.bin 5
+/hakios/bin/rwtouch wait 8
+/hakios/bin/vt_test /hakios/fw/vidc_test4.bin 1

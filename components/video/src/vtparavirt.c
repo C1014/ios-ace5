@@ -60,6 +60,8 @@
 
 #include <wels/codec_api.h>
 
+#include "hwdec.h"
+
 void vtpv_say(const char *format, ...) __attribute__((format(printf, 1, 2)));   /* videodec.c's console line */
 
 /* ---- the wire format (big endian; VtHost.cpp / VtWire.h) */
@@ -315,7 +317,12 @@ struct session {
 	pthread_t worker;
 	bool worker_made, stopping;
 	struct item *head, *tail;
-	/* FFmpeg */
+	/* the phone's video chip, while it does (hwdec.c); else FFmpeg, opened with the record when it is needed */
+	struct hwdec *hw;
+	enum AVCodecID id;
+	uint8_t *record;
+	size_t record_size;
+	uint64_t decode_us;
 	AVCodecContext *ctx;
 	AVPacket *packet;
 	AVFrame *picture;
@@ -432,9 +439,9 @@ hand_over_dropped(struct session *s, int64_t frame, uint64_t request, bool sync)
 	}
 }
 
-/* FFmpeg's planar picture into the guest's bi-planar surface (420v, or x420 for 10 bits) */
+/* FFmpeg's planar picture (NULL: the video chip's) into the guest's bi-planar surface (420v, or x420 for 10 bits) */
 static bool
-copy_into(IOSurfaceRef surface, const AVFrame *p, int depth)
+copy_into(struct session *s, IOSurfaceRef surface, const AVFrame *p, int depth)
 {
 	if (IOSurfaceLock(surface, 0, NULL) != 0) {
 		return false;
@@ -442,6 +449,14 @@ copy_into(IOSurfaceRef surface, const AVFrame *p, int depth)
 	uint8_t *y = IOSurfaceGetBaseAddressOfPlane(surface, 0), *uv = IOSurfaceGetBaseAddressOfPlane(surface, 1);
 	size_t ys = IOSurfaceGetBytesPerRowOfPlane(surface, 0), uvs = IOSurfaceGetBytesPerRowOfPlane(surface, 1);
 	int pw = (int)IOSurfaceGetWidthOfPlane(surface, 0), ph = (int)IOSurfaceGetHeightOfPlane(surface, 0);
+
+	if (p == NULL) {
+		bool copied = y != NULL && uv != NULL && IOSurfaceGetPlaneCount(surface) >= 2 &&
+		    hwdec_copy(s->hw, y, ys, uv, uvs, (uint32_t)pw, (uint32_t)ph);
+
+		IOSurfaceUnlock(surface, 0, NULL);
+		return copied;
+	}
 	int w = p->width < pw ? p->width : pw, h = p->height < ph ? p->height : ph, cw = (w + 1) / 2, ch = (h + 1) / 2;
 
 	if (y == NULL || uv == NULL || IOSurfaceGetPlaneCount(surface) < 2) {
@@ -492,9 +507,9 @@ static void
 emit_picture(struct session *s, int64_t frame, uint64_t request, bool sync, const AVFrame *picture)
 {
 	/* only 4:2:0 planar pictures of the depth the session's surfaces were asked for (Dpba) */
-	const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(picture->format);
-	int depth = desc != NULL ? desc->comp[0].depth : 0;
-	bool fits = desc != NULL && desc->log2_chroma_w == 1 && desc->log2_chroma_h == 1 && desc->nb_components == 3 &&
+	const AVPixFmtDescriptor *desc = picture != NULL ? av_pix_fmt_desc_get(picture->format) : NULL;
+	int depth = picture == NULL ? (int)s->hw->bits : desc != NULL ? desc->comp[0].depth : 0;
+	bool fits = picture == NULL ? (depth > 8) == (s->depth > 8) : desc != NULL && desc->log2_chroma_w == 1 && desc->log2_chroma_h == 1 && desc->nb_components == 3 &&
 	    (desc->flags & AV_PIX_FMT_FLAG_PLANAR) && (depth > 8) == (s->depth > 8) && depth <= 10;
 	if (!fits || now_ms() < s->dbuf_pause_until) {
 		if (!fits && s->frames_dropped < 3) {
@@ -532,7 +547,7 @@ emit_picture(struct session *s, int64_t frame, uint64_t request, bool sync, cons
 		hand_over_dropped(s, frame, request, sync);
 		return;
 	}
-	bool copied = copy_into(surface, picture, depth);
+	bool copied = copy_into(s, surface, picture, depth);
 	CFRelease(surface);
 
 	struct writer e = { 0 };
@@ -544,7 +559,8 @@ emit_picture(struct session *s, int64_t frame, uint64_t request, bool sync, cons
 	w_u32(&e, CC(',', 'i', 'n', 'f'), sync ? 0 : 1);
 	w_uuid(&e, CC(',', 'u', 'u', 'i'), pixel_buffer);
 	if (s->frames_out++ == 0) {
-		vtpv_say("paravirtual: first picture %dx%d (%d bits)", picture->width, picture->height, s->depth);
+		vtpv_say("paravirtual: first picture %dx%d (%d bits%s)", picture != NULL ? picture->width : (int)s->hw->width,
+		    picture != NULL ? picture->height : (int)s->hw->height, s->depth, picture != NULL ? "" : ", the video chip's");
 	}
 	if (sync) {
 		host_request(s, &e, emit);
@@ -573,7 +589,7 @@ take_pending(struct session *s, int64_t frame, uint64_t *request, bool *sync, bo
 static void
 receive_pictures(struct session *s)
 {
-	for (;;) {
+	while (s->ctx != NULL) {
 		int r = avcodec_receive_frame(s->ctx, s->picture);
 
 		if (r < 0) {
@@ -616,6 +632,75 @@ drop_pending(struct session *s, int keep)
 	}
 }
 
+static int
+open_ffmpeg(struct session *s)
+{
+	const AVCodec *decoder = avcodec_find_decoder(s->id);
+
+	s->ctx = decoder != NULL ? avcodec_alloc_context3(decoder) : NULL;
+	if (s->ctx == NULL) {
+		return AVERROR_DECODER_NOT_FOUND;
+	}
+	s->ctx->extradata = av_mallocz(s->record_size + AV_INPUT_BUFFER_PADDING_SIZE);
+	if (s->ctx->extradata != NULL) {
+		memcpy(s->ctx->extradata, s->record, s->record_size);
+		s->ctx->extradata_size = (int)s->record_size;
+	}
+	s->ctx->width = s->width;
+	s->ctx->height = s->height;
+	s->ctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE | AV_CODEC_FLAG_LOW_DELAY;   /* (our FFmpeg's decode order: videodec.c) */
+	s->ctx->thread_count = 4;
+	s->ctx->thread_type = FF_THREAD_SLICE;
+	int r = avcodec_open2(s->ctx, decoder, NULL);
+
+	if (r < 0) {
+		vtpv_say("paravirtual: %dx%d: FFmpeg would not open (%d)", s->width, s->height, r);
+	}
+	return r;
+}
+
+/* the frame just made pending, by the video chip: false when it has given up, and FFmpeg has the frame (and shows from the next key frame on) */
+static bool
+decode_by_chip(struct session *s, const struct item *it)
+{
+	uint64_t request = 0, began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+	bool sync = false, hidden = false;
+	int r = hwdec_decode(s->hw, it->data, it->size, (uint64_t)it->frame);
+
+	if (r == HWDEC_FAILED) {
+		vtpv_say("paravirtual: the video chip gives up after %llu frames: FFmpeg from here on", (unsigned long long)s->frames_out);
+		hwdec_close(s->hw);
+		s->hw = NULL;
+		return open_ffmpeg(s) < 0;
+	}
+	if (r == HWDEC_PICTURE) {
+		const int64_t frame = (int64_t)s->hw->tag;
+
+		if (take_pending(s, frame, &request, &sync, &hidden) && !hidden) {
+			const uint64_t out = s->frames_out;
+
+			emit_picture(s, frame, request, sync, NULL);
+			if (s->frames_out == out) {
+				(void)hwdec_copy(s->hw, NULL, 0, NULL, 0, 0, 0);        /* (not shown: it goes back all the same) */
+			}
+		} else {
+			(void)hwdec_copy(s->hw, NULL, 0, NULL, 0, 0, 0);
+			if (hidden) {
+				hand_over_dropped(s, frame, request, sync);             /* (receive_pictures() has why) */
+				s->frames_dropped--;
+				s->frames_hidden++;
+			}
+		}
+	}
+	s->decode_us += (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began) / 1000;
+	if (s->frames_out != 0 && s->frames_out % 600 == 0) {
+		vtpv_say("paravirtual: %llu pictures by the video chip, %.2f ms each with the copy", (unsigned long long)s->frames_out,
+		    (double)s->decode_us / 1000 / 600);
+		s->decode_us = 0;
+	}
+	return true;
+}
+
 static void *
 worker_main(void *argument)
 {
@@ -647,12 +732,16 @@ worker_main(void *argument)
 			s->pending[s->npending].sync = it->sync;
 			s->pending[s->npending].hidden = it->hidden;
 			s->npending++;
-			s->packet->data = it->data;
-			s->packet->size = (int)it->size;
-			s->packet->opaque = (void *)(intptr_t)it->frame;
-			int r = avcodec_send_packet(s->ctx, s->packet);
-			s->packet->data = NULL;
-			s->packet->size = 0;
+			int r = 0;
+
+			if (s->hw == NULL || !decode_by_chip(s, it)) {
+				s->packet->data = it->data;
+				s->packet->size = (int)it->size;
+				s->packet->opaque = (void *)(intptr_t)it->frame;
+				r = avcodec_send_packet(s->ctx, s->packet);
+				s->packet->data = NULL;
+				s->packet->size = 0;
+			}
 			if (r < 0 && r != AVERROR(EAGAIN)) {
 				uint64_t request = 0;
 				bool sync = false, hidden = false;
@@ -736,6 +825,10 @@ teardown(struct session *s)
 		}
 	}
 	s->npending = 0;
+	hwdec_close(s->hw);
+	s->hw = NULL;
+	free(s->record);
+	s->record = NULL;
 	if (s->ctx != NULL) {
 		avcodec_free_context(&s->ctx);
 	}
@@ -1761,32 +1854,24 @@ start_session(struct session *s, const uint8_t *m, uint32_t n)
 		return -12906;
 	}
 	teardown(s);
-	const AVCodec *decoder = avcodec_find_decoder(id);
-	s->ctx = decoder != NULL ? avcodec_alloc_context3(decoder) : NULL;
-	s->packet = av_packet_alloc();
-	s->picture = av_frame_alloc();
-	if (s->ctx == NULL || s->packet == NULL || s->picture == NULL) {
-		teardown(s);
-		return -12911;
-	}
-	s->ctx->extradata = av_mallocz(record.size + AV_INPUT_BUFFER_PADDING_SIZE);
-	if (s->ctx->extradata != NULL) {
-		memcpy(s->ctx->extradata, record.body, record.size);
-		s->ctx->extradata_size = (int)record.size;
-	}
-	s->ctx->width = (int)width;
-	s->ctx->height = (int)height;
-	s->ctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE | AV_CODEC_FLAG_LOW_DELAY;   /* (our FFmpeg's decode order: videodec.c) */
-	s->ctx->thread_count = 4;
-	s->ctx->thread_type = FF_THREAD_SLICE;
-	int r = avcodec_open2(s->ctx, decoder, NULL);
-	if (r < 0) {
-		vtpv_say("paravirtual: %ux%u: FFmpeg would not open (%d)", width, height, r);
-		teardown(s);
-		return -12911;
-	}
+	s->id = id;
 	s->width = (int)width;
 	s->height = (int)height;
+	s->decode_us = 0;
+	s->packet = av_packet_alloc();
+	s->picture = av_frame_alloc();
+	s->record = malloc(record.size);
+	s->record_size = record.size;
+	if (s->packet == NULL || s->picture == NULL || s->record == NULL) {
+		teardown(s);
+		return -12911;
+	}
+	memcpy(s->record, record.body, record.size);
+	s->hw = hwdec_open(id == AV_CODEC_ID_HEVC, width, height, record.body, record.size);
+	if (s->hw == NULL && open_ffmpeg(s) < 0) {
+		teardown(s);
+		return -12911;
+	}
 	s->depth = depth;
 	s->dbuf_pause_until = 0;
 	if (pthread_create(&s->worker, NULL, worker_main, s) != 0) {

@@ -1,0 +1,9 @@
+# iOS 27 (RC_JOBS=darwin/userland/rc.jobs.photo root26-darwin.sh; READONLY=1, noautolock=1, cam65_bars=1): the Camera app from its button on the lock screen, and the
+# shutter (volume up): two photographs from frames of 12 million pixels, two from frames of 50, with the sensor's own colour bars in them, whose
+# colours libhakios-capture.dylib tells ("line N of the photograph")
+/hakios/bin/full_test file 1
+/hakios/bin/rwtouch wait 70 hold 0.8 0.903 800 wait 9 hold 0.5 0.726 80 wait 5 button volup 80 wait 8 button volup 80 wait 8
+/hakios/bin/full_test file 2
+/hakios/bin/rwtouch button volup 80 wait 10 button volup 80 wait 10
+/hakios/bin/rwtouch wait 60
+/hakios/bin/full_test file 0

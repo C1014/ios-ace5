@@ -93,7 +93,7 @@ typedef struct {
 } mach_timebase_info_data_t;
 
 #define CF_MAGIC                0x43464f42      /* (a block, or anything else not made here, has none: never counted) */
-enum { T_STRING = 1, T_NUMBER, T_BOOLEAN, T_DICTIONARY, T_ARRAY, T_SET, T_POOL, T_PIXEL_BUFFER, T_CLOCK, T_OTHER, T_DERIVED };
+enum { T_STRING = 1, T_NUMBER, T_BOOLEAN, T_DICTIONARY, T_ARRAY, T_SET, T_POOL, T_NULL, T_PIXEL_BUFFER, T_CLOCK, T_OTHER, T_DERIVED };
 
 struct cf {
 	uint32_t        magic;
@@ -221,6 +221,7 @@ static CFTypeID CFBooleanGetTypeID(void) { return T_BOOLEAN; }
 static CFTypeID CFDictionaryGetTypeID(void) { return T_DICTIONARY; }
 static CFTypeID CFArrayGetTypeID(void) { return T_ARRAY; }
 static CFTypeID CVPixelBufferPoolGetTypeID(void) { return T_POOL; }
+static CFTypeID CFNullGetTypeID(void) { return T_NULL; }       /* (none is made here) */
 static CFTypeID CFGetTypeID(CFTypeRef p) { return counted_object(p) ? ((const struct cf *)p)->type : 0; }
 static Boolean CFBooleanGetValue(CFBooleanRef b) { return b->number != 0; }
 
@@ -614,6 +615,9 @@ static struct {
 	uint64_t        sequence;
 	uint64_t        fault_after;    /* frames given before the camera has a fault (0: never) */
 	bool            broken;         /* EIO, for the rest of the run, as the kernel's give_up() */
+	uint32_t        can, gain;      /* its frames' flags, and gain (0: 32, the least) */
+	enum { FULL_GOOD, FULL_NONE_COMES, FULL_SHORT, FULL_OTHER_SENSOR } full;       /* what a frame of more pixels asked for comes to */
+	unsigned        full_asked, full_reads;
 } kernel = { .lock = PTHREAD_MUTEX_INITIALIZER };
 static const char *tuning_path;         /* what /hakios/fw/camera-<chip>.isp is here (NULL: none) */
 
@@ -645,7 +649,7 @@ static ssize_t
 test_read(int fd, void *buffer, size_t bytes)
 {
 	struct hakios_camera_frame f = { .header_bytes = sizeof(f), .width = WIDTH, .height = HEIGHT, .stride = STRIDE, .format = 1,
-		.black = 64, .exposure_lines = 1000, .line_ns = 10000, .gain = 32, .gain_unity = 32, .gain_max = 512, .frame_lines = 3300,
+		.black = 64, .exposure_lines = 1000, .line_ns = 10000, .gain = 32, .gain_unity = 32, .gain_max = 2048, .frame_lines = 3300,
 		.frame_lines_min = 3300, .frame_lines_max = 60000, .margin = 8, .focus = HAKIOS_CAMERA_NO_FOCUS, .chip = "S5KHM2SD",
 		.darwin_back = 0, .darwin_front = 1 };
 	size_t n;
@@ -668,6 +672,8 @@ test_read(int fd, void *buffer, size_t bytes)
 	f.sequence = ++kernel.sequence;
 	f.time = f.sequence * 33000000;
 	f.sensor = kernel.sensor;
+	f.can = kernel.can;
+	f.gain = kernel.gain != 0 ? kernel.gain : 32;
 	pthread_mutex_unlock(&kernel.lock);
 	n = bytes < sizeof(f) ? bytes : sizeof(f);
 	memcpy(buffer, &f, n);
@@ -678,6 +684,33 @@ test_read(int fd, void *buffer, size_t bytes)
 		n += data;
 	}
 	return (ssize_t)n;
+}
+
+/* a frame of twice the pixels each way (HAKIOS_CAMERA_FULL_AT) */
+static ssize_t
+test_pread(int fd, void *buffer, size_t bytes, off_t at)
+{
+	struct hakios_camera_frame f;
+	const uint32_t stride = 2 * WIDTH * 10 / 8;
+	size_t data = (size_t)stride * 2 * HEIGHT;
+
+	CHECK(fd == CAMERA_FD && at == HAKIOS_CAMERA_FULL_AT, "a frame of more pixels is read from its own place");
+	CHECK(test_read(fd, &f, sizeof(f)) == (ssize_t)sizeof(f), "its header");
+	pthread_mutex_lock(&kernel.lock);
+	kernel.full_reads++;
+	pthread_mutex_unlock(&kernel.lock);
+	if (kernel.full == FULL_NONE_COMES || bytes < sizeof(f) + data) {
+		errno = ENODATA;
+		return -1;
+	}
+	f.width = 2 * WIDTH;
+	f.height = 2 * HEIGHT;
+	f.stride = stride;
+	f.sensor += kernel.full == FULL_OTHER_SENSOR;
+	memcpy(buffer, &f, sizeof(f));
+	data -= kernel.full == FULL_SHORT ? stride : 0;
+	memset((uint8_t *)buffer + sizeof(f), 0x70, data);
+	return (ssize_t)(sizeof(f) + data);
 }
 
 static ssize_t
@@ -692,6 +725,14 @@ test_write(int fd, const void *buffer, size_t bytes)
 		pthread_mutex_lock(&kernel.lock);
 		kernel.sensor_commands++;
 		kernel.sensor = c->a;
+		pthread_mutex_unlock(&kernel.lock);
+	}
+	if (bytes >= sizeof(*c) && c->command == HAKIOS_CAMERA_FULL) {
+		CHECK(c->a == 1 && kernel.can & HAKIOS_CAMERA_CAN_FULL, "asked for as the kernel can");
+		pthread_mutex_lock(&kernel.lock);
+		/* (the test's frames are of 10 ms: short enough) */
+		CHECK(c->b == 0 && c->c == 0, "exposed as the preview: %u, %u", c->b, c->c);
+		kernel.full_asked++;
 		pthread_mutex_unlock(&kernel.lock);
 	}
 	return (ssize_t)bytes;
@@ -718,6 +759,7 @@ static void *test_dlsym(void *handle, const char *name);
 #define free(p)                         counted_free(p)
 #define open                            test_open
 #define read                            test_read
+#define pread                           test_pread
 #define write                           test_write
 #define close                           test_close
 #define dlsym                           test_dlsym
@@ -736,9 +778,21 @@ static void *test_dlsym(void *handle, const char *name);
 #undef free
 #undef open
 #undef read
+#undef pread
 #undef write
 #undef close
 #undef dlsym
+
+/* the graphics processor's way for the preview (gpu_isp.c) is not here: the processor makes each picture; and the log (inject_capture.c) */
+int hakios_camera_log = 2;
+bool gpu_isp_owns(const uint8_t *frame) { (void)frame; return false; }
+bool
+gpu_isp_render(const struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *frame, CVPixelBufferRef pb, uint32_t width,
+    uint32_t height, bool video_range)
+{
+	(void)isp; (void)f; (void)frame; (void)pb; (void)width; (void)height; (void)video_range;
+	return false;
+}
 
 /* CoreMedia's derived objects, as the file lays out their tables */
 static OSStatus
@@ -973,8 +1027,8 @@ scenario_restarts_leave_nothing(void)
 }
 
 /*
- * The kernel's camera has a fault while it streams: EIO at once, from then on, for the rest of the run (open() too). The
- * frames end; the graph's later reservations and starts make no worker that fails at once each time, and a start
+ * The kernel's camera has a fault while it streams: EIO at once, from then on, for the rest of the run (open() too). It is
+ * tried once more (reopen_after_fault()), and the frames end; the graph's later reservations and starts make no worker that fails at once each time, and a start
  * says the stream did not start, not that it did.
  */
 static void
@@ -985,7 +1039,7 @@ scenario_fault_is_final(void)
 	kernel.fault_after = 20;
 	CHECK(stream_start(stream_back) == 0, "the stream starts");
 	CHECK(wait_for(worker_ended, 20000), "the frames end at the fault");
-	CHECK(kernel.opens == 1, "the camera opened once: %u", kernel.opens);
+	CHECK(kernel.opens == 1 && kernel.tries == 2, "the camera opened once, and tried once more after the fault: %u, %u", kernel.opens, kernel.tries);
 	unsigned reads = kernel.reads;
 	CFArrayRef both = NULL;
 
@@ -997,7 +1051,7 @@ scenario_fault_is_final(void)
 	CFRelease(both);
 	CHECK(stream_start(stream_back) != 0, "a start after the fault fails");
 	usleep(20000);
-	CHECK(kernel.tries == 1 && kernel.reads == reads, "no worker made again after the fault: the camera opened %u times, "
+	CHECK(kernel.tries == 2 && kernel.reads == reads, "no worker made again after the fault: the camera opened %u times, "
 	    "read %u times more", kernel.tries, kernel.reads - reads);
 	CHECK(stream_stop(stream_back) == 0, "the stream stops");
 	device_end();
@@ -1056,6 +1110,82 @@ scenario_floats_from_the_graph(void)
 	device_end();
 }
 
+static unsigned photographs, want_photographs;
+static uint8_t photograph_grey;
+static bool enough_photographs(void) { return __atomic_load_n(&photographs, __ATOMIC_ACQUIRE) >= want_photographs; }
+
+static void
+photograph_given(void *block, CVPixelBufferRef pb, CMTime t)
+{
+	(void)block;
+	(void)t;
+	CHECK(pb != NULL && pb->width == WIDTH && pb->height == HEIGHT, "a photograph of its pool's size");
+	photograph_grey = ((const uint8_t *)pb->plane[0])[pb->row_bytes[0] * (HEIGHT / 2) + WIDTH / 2];
+	__atomic_add_fetch(&photographs, 1, __ATOMIC_RELEASE);
+}
+
+/*
+ * The shutter, where the kernel can give a frame of more pixels than the preview's: asked for once a photograph and the
+ * photograph made of it, as bright as of the preview's; made of the preview's where none comes, where it is short or another
+ * sensor's, and (not asked for at all) in the dark or where the kernel cannot. Each press gives one photograph, and nothing of the frames is left.
+ */
+static void
+scenario_photographs_of_full_frames(void)
+{
+	static struct {
+		void *isa;
+		int flags, reserved;
+		void (*invoke)(void *, CVPixelBufferRef, CMTime);
+		const void *descriptor;
+	} block = { NULL, 1 << 28, 0, photograph_given, &handler_descriptor };
+	static const struct { const char *what; uint32_t can, gain; int full; unsigned asked; } presses[] = {
+		{ "the kernel cannot", 0, 32, FULL_GOOD, 0 },
+		{ "a full frame", HAKIOS_CAMERA_CAN_FULL, 32, FULL_GOOD, 1 },
+		{ "none comes", HAKIOS_CAMERA_CAN_FULL, 32, FULL_NONE_COMES, 1 },
+		{ "a short one", HAKIOS_CAMERA_CAN_FULL, 32, FULL_SHORT, 1 },
+		{ "another sensor's", HAKIOS_CAMERA_CAN_FULL, 32, FULL_OTHER_SENSOR, 1 },
+		{ "in the dark", HAKIOS_CAMERA_CAN_FULL, 32 * 17, FULL_GOOD, 0 },
+		{ "a full frame again", HAKIOS_CAMERA_CAN_FULL, 32 * 16, FULL_GOOD, 1 },
+	};
+	CVPixelBufferPoolRef pool = pool_make(WIDTH, HEIGHT, PF_420F);
+	CFDictionaryRef config = CFDictionaryCreate(NULL, (const void *[]){ CFSTR("BufferPool") }, (const void *[]){ pool }, 1, NULL, NULL);
+	CFDictionaryRef handler = CFDictionaryCreate(NULL, (const void *[]){ CFSTR("PixelBufferHandler") }, (const void *[]){ &block }, 1, NULL, NULL);
+	uint8_t grey = 0;
+
+	device_make();
+	preview_configure(stream_back);
+	set_one(stream_back, "VideoOutputConfigurations", "StillImage", config);
+	set_one(stream_back, "VideoOutputHandlers", "StillImage", handler);
+	set_one(stream_back, "VideoOutputsEnabled", "StillImage", kCFBooleanTrue);
+	for (size_t i = 0; i < sizeof(presses) / sizeof(presses[0]); i++) {
+		pictures = photographs = 0;
+		want_pictures = 3;
+		want_photographs = 1;
+		kernel.can = presses[i].can;
+		kernel.gain = presses[i].gain;
+		kernel.full = presses[i].full;
+		kernel.full_asked = kernel.full_reads = 0;
+		CHECK(stream_start(stream_back) == 0, "the stream starts (%s)", presses[i].what);
+		CHECK(wait_for(enough_pictures, 20000), "the preview (%s)", presses[i].what);
+		CHECK(stream_set_property(stream_back, CFSTR("StillImageCaptureNow"), config) == 0, "the shutter");
+		CHECK(wait_for(enough_photographs, 20000), "a photograph (%s)", presses[i].what);
+		want_pictures = pictures + 5;
+		CHECK(wait_for(enough_pictures, 20000), "the preview goes on (%s)", presses[i].what);
+		CHECK(stream_stop(stream_back) == 0, "the stream stops");
+		CHECK(photographs == 1, "one photograph a press (%s): %u", presses[i].what, photographs);
+		CHECK(kernel.full_asked == presses[i].asked && kernel.full_reads == presses[i].asked, "%s: asked for %u times, read %u", presses[i].what,
+		    kernel.full_asked, kernel.full_reads);
+		CHECK(outstanding == 0, "nothing of the frames is left (%s): %ld", presses[i].what, outstanding);
+		grey = i == 0 ? photograph_grey : grey;
+		CHECK(presses[i].gain != 32 || abs(photograph_grey - grey) <= 3, "as bright as of the preview's frame (%s): %u, %u", presses[i].what,
+		    photograph_grey, grey);
+	}
+	CFRelease(handler);
+	CFRelease(config);
+	CFRelease(pool);
+	device_end();
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
@@ -1064,6 +1194,7 @@ static const struct {
 	{ "restarts_leave_nothing", scenario_restarts_leave_nothing },
 	{ "fault_is_final", scenario_fault_is_final },
 	{ "floats_from_the_graph", scenario_floats_from_the_graph },
+	{ "photographs_of_full_frames", scenario_photographs_of_full_frames },
 };
 
 int

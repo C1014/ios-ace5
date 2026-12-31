@@ -58,6 +58,12 @@ pac_strip "$OBJ/rwtouch"
 # the flashlight as an application reaches it, through AVFlashlight (rc.jobs.torch; darwin/userland/torch_test.c)
 $DYN -framework CoreFoundation -lobjc -o "$OBJ/torch_test" "$RN/userland/torch_test.c"
 pac_strip "$OBJ/torch_test"
+# videos decoded as an application has them decoded (rc.jobs.video; components/video/src/vt_test.c)
+$DYN -framework CoreFoundation -framework CoreMedia -framework CoreVideo -framework VideoToolbox -o "$OBJ/vt_test" "$RN/../components/video/src/vt_test.c"
+pac_strip "$OBJ/vt_test"
+# photographs of more pixels than the preview has, straight from the kernel (rc.jobs.full; components/camera/src/full_test.c)
+$DYN -o "$OBJ/full_test" "$RN/../components/camera/src/full_test.c"
+pac_strip "$OBJ/full_test"
 # the microphone as an application records from it, through AVAudioRecorder (components/audio/record_test.c: SECONDS; no
 # sound is played), with the entitlement TCC asks of a recorder
 $DYN -framework CoreFoundation -framework Foundation -framework AVFAudio -lobjc -o "$OBJ/record_test" "$RN/../components/audio/record_test.c"
@@ -129,6 +135,8 @@ for f in ${EXTRA_BIN:-}; do
 done
 cp "$OBJ/rwtouch" "$T/bin/rwtouch"
 cp "$OBJ/torch_test" "$T/bin/torch_test"
+cp "$OBJ/vt_test" "$T/bin/vt_test"
+cp "$OBJ/full_test" "$T/bin/full_test"
 cp "$OBJ/record_test" "$T/bin/record_test"
 cp "$OBJ/mg_extra" "$T/bin/mg_extra"
 cp "$OBJ/jbsetup" "$T/bin/jbsetup"
@@ -269,6 +277,7 @@ if [ -n "$BOARD" ] && [ -d "$IOS_REPO/firmware/$BOARD/fw" ]; then
 	# the network the radio is to join (its name, then its passphrase) is a secret, as userland/userland/build.sh
 	# treats it: left out with SHARE=1, and otherwise readable by its owner alone
 	rm -f "$T/fw/network"
+	[ -z "${CLIPS:-}" ] || cp "$CLIPS"/vidc_test?.bin "$T/fw/"       # (tests only: tools/giuliac/vidc-clips.py)
 	if [ -f "$IOS_REPO/firmware/$BOARD/fw/network" ]; then
 		if [ -z "${SHARE:-}" ]; then
 			install -m 0600 "$IOS_REPO/firmware/$BOARD/fw/network" "$T/fw/network"

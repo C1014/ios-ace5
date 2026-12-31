@@ -787,11 +787,64 @@ light_test_kelvin(void)
 	return (ns / NSEC_PER_SEC / light_test) & 1 ? 2700000 : 6500000;
 }
 
+/*
+ * (giuliac, 2026-12-31) What iOS is told of the light around. While the phone's own flashlight is on, and a second after, what it was told before: the
+ * sensor under the screen sees that light come back from the room, and iOS's automatic brightness turned the screen up for it, from 430 to 860 of 1000.
+ */
+#define SSC_LIGHT_AFTER_MS      1000
+
+static int32_t
+ssc_light_told(int64_t l[6], unsigned *n)
+{
+	static int32_t told = -1, most;
+	static int64_t told_light[6];
+	static unsigned told_count;
+	static uint64_t until;                  /* (ms) */
+	static bool holding;
+	const bool lit = hakios_torch_lit();
+	bool ended = false;
+	int32_t value, seen;
+	uint64_t now;
+
+	absolutetime_to_nanoseconds(mach_absolute_time(), &now);
+	now /= NSEC_PER_MSEC;
+	lck_spin_lock(&ssc_shown_lock);
+	if (lit) {
+		most = holding ? most : ssc_lux_mlx;
+		holding = true;
+		until = now + SSC_LIGHT_AFTER_MS;
+	}
+	if (holding && now < until) {
+		most = MAX(most, ssc_lux_mlx);
+	} else {
+		ended = holding;
+		holding = false;
+	}
+	value = told;
+	seen = most;
+	if (!holding) {
+		told = ssc_lux_mlx;
+		memcpy(told_light, ssc_light, sizeof(told_light));
+		told_count = ssc_light_count;
+	}
+	if (l != NULL) {
+		memcpy(l, told_light, sizeof(told_light));
+		*n = told_count;
+	}
+	const int32_t out = told;
+
+	lck_spin_unlock(&ssc_shown_lock);
+	if (ended) {
+		ssc_say("ssc: the flashlight was on: iOS was told of %d thousandths of a lux, the sensor saw up to %d\n", value, seen);
+	}
+	return out;
+}
+
 static int
 ssc_sysctl_lux SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-	int32_t value = light_test != 0 ? LIGHT_TEST_LUX : ssc_lux_mlx;
+	int32_t value = light_test != 0 ? LIGHT_TEST_LUX : ssc_light_told(NULL, NULL);
 
 	ssc_lux_reads++;
 	return SYSCTL_OUT(req, &value, sizeof(value));
@@ -831,10 +884,7 @@ ssc_sysctl_light SYSCTL_HANDLER_ARGS
 	int64_t l[6];
 	unsigned n;
 
-	lck_spin_lock(&ssc_shown_lock);
-	memcpy(l, ssc_light, sizeof(l));
-	n = ssc_light_count;
-	lck_spin_unlock(&ssc_shown_lock);
+	(void)ssc_light_told(l, &n);
 	if (light_test != 0) {
 		l[0] = LIGHT_TEST_LUX;
 		l[1] = light_test_kelvin();

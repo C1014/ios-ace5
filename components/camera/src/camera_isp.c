@@ -970,99 +970,268 @@ isp_render_full_nv12(const struct isp *isp, const struct hakios_camera_frame *f,
 	free(unpacked);
 }
 
-/* one line (y) of the sensor demosaiced, as 8-bit R, G, B (the unpacked lines around it in the call's l) */
+/* ---- a photograph ---------------------------------------------------------------------------------------- */
+
+/*
+ * (giuliac, 2026-12-31) The two colours a site does not have, from the same colour's sites around it and from how the site's own colour bends there
+ * (Malvar, He and Cutler's 5x5 filters): the plain mean of the neighbours (full_line()) left a photograph soft. BEND is how much of the second part is
+ * taken: all of it in good light, less where it would be the noise's. l: the lines y - 2 to y + 2, white balanced (the colours bend alike only then),
+ * with two pixels more at each end.
+ */
 static void
-demosaic_row(const struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw, uint32_t row, const int colour[4],
-    const struct pipe *p, int *const l[3], uint8_t *rgb)
+photo_line(const struct isp *isp, const struct hakios_camera_frame *f, const float *const l[5], uint32_t y, const int colour[4], const struct pipe *p,
+    float bend, uint8_t *rgb)
 {
-	for (int i = 0; i < 3; i++) {
-		unpack_line(f, raw, (int)row - 1 + i, l[i]);
+	const int w = (int)f->width;
+	const float v_pos = f->height > 1 ? (float)y / (f->height - 1) : 0, back[3] = { 1 / isp->wb[0], 1 / isp->wb[1], 1 / isp->wb[2] };
+	const float *a = l[0], *b = l[1], *c = l[2], *d = l[3], *e = l[4];
+	float gains[3] = { 1, 1, 1 };
+
+	for (int x = 0; x < w; x++, a++, b++, c++, d++, e++) {
+		const int own = colour[(y & 1) * 2 + (x & 1)];
+		float v[3];
+
+		if (own != 1) {
+			const float cross = a[0] + e[0] + c[-2] + c[2];
+
+			v[own] = c[0];
+			v[1] = (b[0] + d[0] + c[-1] + c[1]) * 0.25f + bend * (4 * c[0] - cross) * 0.125f;
+			v[2 - own] = (b[-1] + b[1] + d[-1] + d[1]) * 0.25f + bend * (6 * c[0] - 1.5f * cross) * 0.125f;
+		} else {
+			const int across = colour[(y & 1) * 2 + ((x + 1) & 1)];
+			const float corners = b[-1] + b[1] + d[-1] + d[1], far_x = c[-2] + c[2], far_y = a[0] + e[0];
+
+			v[1] = c[0];
+			v[across] = (c[-1] + c[1]) * 0.5f + bend * (5 * c[0] - corners - far_x + 0.5f * far_y) * 0.125f;
+			v[2 - across] = (b[0] + d[0]) * 0.5f + bend * (5 * c[0] - corners - far_y + 0.5f * far_x) * 0.125f;
+		}
+		if (isp->lsc.on) {
+			lsc_at(isp, w > 1 ? (float)x / (w - 1) : 0, v_pos, gains);
+		}
+		for (int k = 0; k < 3; k++) {
+			v[k] = v[k] < 0 ? 0 : v[k] * back[k];
+		}
+		pixel(isp, p, v[0] * gains[0], v[1] * gains[1], v[2] * gains[2], gains, rgb + 3 * x);
 	}
-	full_line(isp, f, (const int *const *)l, row, colour, p, rgb);
+}
+
+/* what a call of isp_render_still_nv12() works with: its own, given back at its end */
+#define SHARP_MOST      4                       /* lines above and below that sharpening looks at, at the most */
+#define PHOTO_ROWS      (2 * SHARP_MOST + 2)
+struct photo {
+	const struct isp *isp;
+	const struct hakios_camera_frame *f;
+	const uint8_t   *raw;
+	struct pipe     pipe;
+	int             colour[4];
+	uint32_t        x0, y0, width, height;  /* the part's first pixel; the picture */
+	float           step_x, step_y, bend;
+	int             *line;                  /* a line of the sensor as it is unpacked */
+	float           *lines[5];              /* five, white balanced; two pixels more at each end */
+	int64_t         lines_y[5];
+	uint8_t         *made[2];               /* two lines of the sensor in colour */
+	int64_t         made_y[2];
+	uint8_t         *rows[PHOTO_ROWS];      /* lines of the picture */
+	int16_t         *luma[PHOTO_ROWS];      /* and how bright each of their pixels is, in 16ths of a step */
+	int64_t         rows_y[PHOTO_ROWS];
+};
+
+static const float *
+photo_sensor_line(struct photo *q, int64_t y)
+{
+	const int slot = (int)((y + 10) % 5), w = (int)q->f->width;
+	float *out = q->lines[slot] + 2;
+
+	if (q->lines_y[slot] != y) {
+		/* (beyond the edge: the line of the same colours inside it) */
+		const int64_t h = q->f->height, at = y < 0 ? -y : y >= h ? 2 * (h - 1) - y : y;
+
+		unpack_line(q->f, q->raw, (int)at, q->line);
+		for (int x = 0; x < w; x++) {
+			out[x] = (float)q->line[x] * q->isp->wb[q->colour[(at & 1) * 2 + (x & 1)]];
+		}
+		out[-1] = out[1];
+		out[-2] = out[2];
+		out[w] = out[w - 2];
+		out[w + 1] = out[w - 3];
+		q->lines_y[slot] = y;
+	}
+	return out;
+}
+
+/* line y of the sensor in colour, 8-bit R, G, B (kept until two others were asked for) */
+static const uint8_t *
+photo_made(struct photo *q, uint32_t y)
+{
+	const float *l[5];
+	const int slot = (int)(y & 1);
+
+	if (q->made_y[slot] != (int64_t)y) {
+		for (int i = 0; i < 5; i++) {
+			l[i] = photo_sensor_line(q, (int64_t)y - 2 + i);
+		}
+		photo_line(q->isp, q->f, l, y, q->colour, &q->pipe, q->bend, q->made[slot]);
+		q->made_y[slot] = y;
+	}
+	return q->made[slot];
+}
+
+/* line r of the picture (the nearest there is), before it is sharpened: which of q->rows it is in */
+static int
+photo_row(struct photo *q, int64_t r)
+{
+	const uint32_t fw = q->f->width;
+
+	r = r < 0 ? 0 : r >= q->height ? q->height - 1 : r;
+	const int slot = (int)(r % PHOTO_ROWS);
+	uint8_t *o = q->rows[slot];
+
+	if (q->rows_y[slot] == r) {
+		return slot;
+	}
+	const bool turned = q->isp->turned;
+	const float sy = q->y0 + ((turned ? q->height - 1 - r : r) + 0.5f) * q->step_y - 0.5f;
+	uint32_t sy0 = sy < 0 ? 0 : (uint32_t)sy;
+
+	sy0 = sy0 > q->f->height - 1 ? q->f->height - 1 : sy0;
+	const uint32_t sy1 = sy0 + 1 > q->f->height - 1 ? sy0 : sy0 + 1;
+	const float ty = sy < (float)sy0 ? 0 : sy - sy0;
+	const uint8_t *a = photo_made(q, sy0), *b = ty > 0 ? photo_made(q, sy1) : a;
+
+	for (uint32_t x = 0; x < q->width; x++) {
+		const float sx = q->x0 + (x + 0.5f) * q->step_x - 0.5f;
+		uint32_t sx0 = sx < 0 ? 0 : (uint32_t)sx, sx1;
+		uint8_t *px = o + 3 * (turned ? q->width - 1 - x : x);
+
+		sx0 = sx0 > fw - 1 ? fw - 1 : sx0;
+		sx1 = sx0 + 1 > fw - 1 ? fw - 1 : sx0 + 1;
+		const float tx = sx < (float)sx0 ? 0 : sx - sx0;
+
+		for (int c = 0; c < 3; c++) {
+			float top = a[3 * sx0 + c] + tx * (a[3 * sx1 + c] - a[3 * sx0 + c]);
+			float bottom = b[3 * sx0 + c] + tx * (b[3 * sx1 + c] - b[3 * sx0 + c]);
+
+			px[c] = (uint8_t)(top + ty * (bottom - top) + 0.5f);
+		}
+	}
+	for (uint32_t x = 0; x < q->width; x++) {
+		q->luma[slot][x] = (int16_t)((5 * o[3 * x] + 9 * o[3 * x + 1] + 2 * o[3 * x + 2]));
+	}
+	q->rows_y[slot] = r;
+	return slot;
+}
+
+/*
+ * Line r of the picture sharpened, into out: what sets a pixel apart from its surroundings (5x5, or as far again where the picture is larger than what it
+ * is made of), once more -- as much of it as stands above the noise, which grows with the gain (NOISE, in steps of 8 bits); of what does not, SMOOTH is
+ * taken away.
+ */
+static void
+photo_sharp(struct photo *q, uint32_t r, int apart, float amount, float smooth, float noise, uint8_t *out)
+{
+	static const int weight[5] = { 1, 4, 6, 4, 1 };
+	const int w = (int)q->width, own = photo_row(q, r);
+	const int16_t *l[5];
+	const uint8_t *in;
+	const float cut = noise * noise * 256;
+
+	for (int i = 0; i < 5; i++) {
+		l[i] = q->luma[photo_row(q, (int64_t)r + (i - 2) * apart)];
+	}
+	in = q->rows[own];
+	for (int x = 0; x < w; x++) {
+		int sum = 0;
+
+		for (int i = 0; i < 5; i++) {
+			int at = x + (i - 2) * apart;
+
+			at = at < 0 ? 0 : at >= w ? w - 1 : at;
+			sum += weight[i] * (l[0][at] + l[4][at] + 4 * (l[1][at] + l[3][at]) + 6 * l[2][at]);
+		}
+		const float d = q->luma[own][x] - sum / 256.0f, square = d * d, edge = square / (square + cut + 0.01f);
+		float add = d * (amount * edge - smooth * (1 - edge)) / 16;
+
+		add = add > 28 ? 28 : add < -28 ? -28 : add;
+		for (int c = 0; c < 3; c++) {
+			const float v = in[3 * x + c] + add + 0.5f;
+
+			out[3 * x + c] = v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v;
+		}
+	}
 }
 
 void
 isp_render_still_nv12(const struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw, uint8_t *y, size_t y_stride,
     uint8_t *uv, size_t uv_stride, uint32_t width, uint32_t height, uint32_t first_row, uint32_t end_row, bool video_range)
 {
-	uint32_t x0, y0, cw, ch, fw = f->width;
-	int colour[4];
-	struct pipe p;
-	int32_t cached[2] = { -1, -1 };
 	/*
 	 * The lines this call works in, its own and given back at its end. They were kept from call to call in
 	 * the thread, but the calls come on dispatch's worker threads, which come and go: each thread that ended
-	 * left its 96 KB behind, a photograph's pieces at a time. Two allocations of a call are nothing beside
+	 * left its 96 KB behind, a photograph's pieces at a time. An allocation a call is nothing beside
 	 * the demosaic of its rows.
 	 */
-	int *lines[3], *unpacked = isp_frame_readable(f) && width > 0 ? malloc(sizeof(int) * 3 * (size_t)fw) : NULL;
-	uint8_t *rows[2], *out[2], *made = unpacked != NULL ? malloc(3 * 2 * ((size_t)fw + width)) : NULL;
+	struct photo q = { .isp = isp, .f = f, .raw = raw, .width = width, .height = height };
+	const size_t fw = f->width;
+	uint32_t cw, ch;
+	float *memory;
+	uint8_t *bytes, *out[2];
 
-	if (made == NULL) {
-		free(unpacked);
+	if (!isp_frame_readable(f) || width == 0 || height == 0) {
 		return;
 	}
-	for (int i = 0; i < 3; i++) {
-		lines[i] = unpacked + (size_t)i * fw;
+	memory = malloc(sizeof(float) * (6 * fw + 20) + sizeof(int16_t) * PHOTO_ROWS * (size_t)width + 3 * (2 * fw + (PHOTO_ROWS + 2) * (size_t)width));
+	if (memory == NULL) {
+		return;
 	}
-	rows[0] = made;
-	rows[1] = made + 3 * (size_t)fw;
-	out[0] = made + 3 * 2 * (size_t)fw;
+	q.line = (int *)(void *)memory;
+	for (int i = 0; i < 5; i++) {
+		q.lines[i] = memory + fw + (size_t)i * (fw + 4);
+		q.lines_y[i] = INT64_MIN;
+	}
+	int16_t *luma = (int16_t *)(void *)(memory + 6 * fw + 20);
+
+	bytes = (uint8_t *)(luma + PHOTO_ROWS * (size_t)width);
+	for (int i = 0; i < PHOTO_ROWS; i++) {
+		q.luma[i] = luma + (size_t)i * width;
+		q.rows[i] = bytes + 3 * (size_t)i * width;
+		q.rows_y[i] = -1;
+	}
+	out[0] = bytes + 3 * (size_t)PHOTO_ROWS * width;
 	out[1] = out[0] + 3 * (size_t)width;
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
-	cfa(f->bayer, colour);
-	pipe_init(isp, &p);
-	float sx_step = 2.0f * cw / width, sy_step = 2.0f * ch / height;
+	for (int i = 0; i < 2; i++) {
+		q.made[i] = out[1] + 3 * (size_t)width + 3 * (size_t)i * fw;
+		q.made_y[i] = -1;
+	}
+	crop(isp, f, width, height, &q.x0, &q.y0, &cw, &ch);
+	q.step_x = 2.0f * cw / width;
+	q.step_y = 2.0f * ch / height;
+	q.x0 *= 2;
+	q.y0 *= 2;
+	/* a sensor a little larger than the picture (4096 pixels for 4032): its middle, pixel for pixel -- squeezed, every pixel was a mixture of two */
+	if (q.step_x >= 1 && q.step_x < 1.03f && q.step_y >= 1 && q.step_y < 1.03f) {
+		q.x0 += (2 * cw - width) / 2;
+		q.y0 += (2 * ch - height) / 2;
+		q.step_x = q.step_y = 1;
+	}
+	cfa(f->bayer, q.colour);
+	pipe_init(isp, &q.pipe);
 
+	const float gain = f->gain_unity != 0 && f->gain > f->gain_unity ? (float)f->gain / f->gain_unity * isp->digital : 1;
+	const float dark = gain <= 4 ? 0 : gain >= 32 ? 1 : log2f(gain / 4) / 3;        /* 0: good light, to 1 */
+	const int apart = q.step_x < 0.75f ? 2 : 1;
+
+	const float amount = 1.1f - 0.4f * dark, smooth = gain >= 8 ? 0.7f : 0.3f + 0.05f * gain, noise = 5 * sqrtf(gain);
+
+	q.bend = 1 - 0.7f * dark;
 	for (uint32_t row = first_row & ~1u; row < end_row && row < height; row += 2) {
-		for (int k = 0; k < 2; k++) {
-			uint32_t r = row + k < height ? row + k : row, at = isp->turned ? height - 1 - r : r;
-			float sy = 2.0f * y0 + (at + 0.5f) * sy_step - 0.5f, ty;
-			uint32_t sy0 = sy < 0 ? 0 : (uint32_t)sy, sy1, slot[2];
+		const bool second = row + 1 < height;
 
-			sy0 = sy0 > f->height - 1 ? f->height - 1 : sy0;
-			sy1 = sy0 + 1 > f->height - 1 ? f->height - 1 : sy0 + 1;
-			ty = sy < (float)sy0 ? 0 : sy - sy0;
-			/* the two lines of the sensor it is between, demosaiced (kept from the line before where they are the same) */
-			for (int n = 0; n < 2; n++) {
-				uint32_t want = n ? sy1 : sy0;
-
-				if (cached[0] == (int32_t)want || cached[1] == (int32_t)want) {
-					slot[n] = cached[0] == (int32_t)want ? 0 : 1;
-					continue;
-				}
-				/* (into the slot the other line does not need: sy0's for sy1, and sy1's kept for sy0) */
-				slot[n] = n == 1 ? slot[0] ^ 1 : cached[0] == (int32_t)sy1 ? 1 : 0;
-				demosaic_row(isp, f, raw, want, colour, &p, lines, rows[slot[n]]);
-				cached[slot[n]] = (int32_t)want;
-			}
-			const uint8_t *a = rows[slot[0]], *b = rows[slot[1]];
-			uint8_t *o = out[k];
-
-			for (uint32_t x = 0; x < width; x++) {
-				float sx = 2.0f * x0 + (x + 0.5f) * sx_step - 0.5f, tx;
-				uint32_t sx0 = sx < 0 ? 0 : (uint32_t)sx, sx1;
-
-				sx0 = sx0 > fw - 1 ? fw - 1 : sx0;
-				sx1 = sx0 + 1 > fw - 1 ? fw - 1 : sx0 + 1;
-				tx = sx < (float)sx0 ? 0 : sx - sx0;
-				uint8_t *px = o + 3 * (isp->turned ? width - 1 - x : x);
-
-				for (int c = 0; c < 3; c++) {
-					float top = a[3 * sx0 + c] + tx * (a[3 * sx1 + c] - a[3 * sx0 + c]);
-					float bottom = b[3 * sx0 + c] + tx * (b[3 * sx1 + c] - b[3 * sx0 + c]);
-
-					px[c] = (uint8_t)(top + ty * (bottom - top) + 0.5f);
-				}
-			}
-		}
-		bool second = row + 1 < height;
-
+		photo_sharp(&q, row, apart, amount, smooth, noise, out[0]);
+		photo_sharp(&q, second ? row + 1 : row, apart, amount, smooth, noise, out[1]);
 		nv12_pair(out[0], out[1], width, y + (size_t)row * y_stride, second ? y + (size_t)(row + 1) * y_stride : NULL,
 		    uv + (size_t)(row / 2) * uv_stride, video_range);
 	}
-	free(made);
-	free(unpacked);
+	free(memory);
 }
 
 /* ---- lens shading from a flat field --------------------------------------------------------------------- */

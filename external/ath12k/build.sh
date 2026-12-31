@@ -223,6 +223,18 @@ python3 -I "$HERE/ath12k-cbc.py" gen/ath12k-src/qmi.c
 # 8h. qmi.c: the WLAN MAC address sent before mission mode, as cnss2 does (tools/ath12k-mac.py says why)
 python3 -I "$HERE/ath12k-mac.py" gen/ath12k-src/qmi.c
 
+# 8h2. mac.c: the clean-up after a scan that failed asks each link for its radio; a link has none while the chip is being restarted, and the
+# kernel went down there (giuliac, 2026-12-31: the chip stuck, restarted, and a scan in between)
+python3 -I - gen/ath12k-src/mac.c <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "\t\t\tar = arvif->ar;\n\t\t\tif (ar->scan.arvif == arvif) {\n\t\t\t\twiphy_work_cancel(hw->wiphy, &ar->scan.vdev_clean_wk);"
+assert s.count(old) == 1
+s = s.replace(old, old.replace("ar = arvif->ar;\n", "ar = arvif->ar;\n\t\t\tif (!ar)\n\t\t\t\tcontinue;\n"))
+open(p, "w").write(s)
+PY
+
 # 8h. MHI pm.c: mhi_power_down waits for its disable transition with flush_work, which this port defines as a cancel; the
 #     transition stayed queued and was the first thing the state worker did at the next power up ("Processing disable
 #     transition" right after "Power on setup success", run wifi36). Run it here, as Linux's flush_work would.

@@ -681,12 +681,26 @@ button_zoom(id self, SEL sel, double label, long device)
 }
 
 /*
- * The opening zoom: the back camera's first zoom set below 1.5 in the first 10 s of the app is its "1x" asked through a
- * list it had not yet: 2.0 (the wide), once. Every set is said (the first 30).
+ * The opening zoom: a zoom below 1.5 set for the back camera in the first 10 s of the app, before anybody touched its
+ * screen, is its "1x" asked through a list it had not yet: 2.0 (the wide). (giuliac, 2026-12-31) Not the first such set
+ * only: opened by the lock screen's button the app sets 1.0 once more as the picture comes, and stood at 0.5x, the ultra
+ * wide. Every set is said (the first 30).
  */
 static void (*original_fig_set_zoom)(id, SEL, double);
 static void (*original_fig_ramp_zoom)(id, SEL, double, float);
-static bool opening_done;
+static volatile bool app_touched;
+static void (*original_send_event)(id, SEL, id);
+
+/* -[UIApplication sendEvent:]: a touch (type 0) of the app's own screen -- the zoom is the user's from then on */
+static void
+send_event(id self, SEL sel, id event)
+{
+	if (!app_touched && event != nil && ((long (*)(id, SEL))objc_msgSend)(event, sel_registerName("type")) == 0) {
+		app_touched = true;
+	}
+	original_send_event(self, sel, event);
+}
+
 static int zoom_sets_said;
 
 static double
@@ -699,11 +713,8 @@ opening_zoom(id self, double factor, const char *how)
 	if (position == 1 || position == 2) {
 		front_open = position == 2;
 	}
-	if (label_fix && !opening_done && position == 1 && now_seconds() - launch_seconds < 10) {
-		opening_done = true;
-		if (factor < 1.5) {
-			out = 2.0;
-		}
+	if (label_fix && !app_touched && position == 1 && factor < 1.5 && now_seconds() - launch_seconds < 10) {
+		out = 2.0;
 	}
 	if (zoom_sets_said++ < 30) {
 		say("hakios: Camera: %s zoom %.3f -> %.3f\n", how, factor, out);
@@ -868,6 +879,8 @@ hook_multiplier(void)
 	original_input_init = (id (*)(id, SEL, id, id *))hook_in("AVCaptureDeviceInput", "initWithDevice:error:", (IMP)input_init);
 	original_button_zoom = (double (*)(id, SEL, double, long))hook_in("CAMViewfinderViewController",
 	    "_zoomFactorForSelectButtonDisplayZoomFactor:device:", (IMP)button_zoom);
+	original_send_event = (void (*)(id, SEL, id))hook_in("UIApplication", "sendEvent:", (IMP)send_event);
+	app_touched = original_send_event == NULL;      /* (not known: the zoom is left as the app sets it) */
 	original_fig_set_zoom = (void (*)(id, SEL, double))hook_in("AVCaptureFigVideoDevice", "setVideoZoomFactor:", (IMP)fig_set_zoom);
 	original_fig_ramp_zoom = (void (*)(id, SEL, double, float))hook_in("AVCaptureFigVideoDevice", "rampToVideoZoomFactor:withRate:",
 	    (IMP)fig_ramp_zoom);

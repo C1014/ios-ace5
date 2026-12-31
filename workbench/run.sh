@@ -5,6 +5,7 @@
 #   workbench/run.sh             all of them
 #   TESTS=arm workbench/run.sh   only the drivers' tests built for aarch64 (qemu-aarch64)
 #   TESTS=host workbench/run.sh  everything else
+#   JOBS=8 workbench/run.sh      up to 8 of a test's scenarios at a time (each a process of its own; what they say stays in order)
 # (the drivers' tests wait in real time, so the whole takes 17 minutes or more on GitHub: .github/workflows/check.yml runs
 # the two halves on a machine each)
 set -euo pipefail
@@ -195,9 +196,27 @@ scenarios() {
 		echo "FAIL: $(basename "$binary") lists no scenario"
 		failed=1
 	fi
+	if [ "${JOBS:-1}" -le 1 ]; then
+		for scenario in $list; do
+			timeout 120 $runner "$binary" "$scenario" || failed=1
+		done
+		return
+	fi
+	local out n=0
+	out=$(mktemp -d "$WORK/scenarios.XXXXXX")
 	for scenario in $list; do
-		timeout 120 $runner "$binary" "$scenario" || failed=1
+		while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do
+			wait -n || true         # (how it ended is in its file)
+		done
+		n=$((n + 1))
+		{ r=0; timeout 120 $runner "$binary" "$scenario" > "$out/$n" 2>&1 || r=$?; echo "$r" > "$out/$n.rc"; } &
 	done
+	wait
+	for ((i = 1; i <= n; i++)); do
+		cat "$out/$i"
+		[ "$(cat "$out/$i.rc" 2> /dev/null)" = 0 ] || { echo "FAIL: scenario $i of $(basename "$binary")"; failed=1; }
+	done
+	rm -r "$out"
 }
 for test in hid_keys_test bt_uart_test bt_hci_test bt_qca_test bt_queue_test bt_host_test doze_test loader_test loader_window_test loader_download_test loader_dsu_test loader_log_partition_test loader_own_partition_test loader_menu_slot_test board_test drivers_list_test touch_goodix_wiring_test touch_fts_wiring_test touch_fts_read_test touch_goodix_poll_test touch_reports_test touch_fts_reports_test touch_fts_thread_test touch_ft5x06_test geni_spi_test spmi_test cmd_db_test rpmh_test tlmm_test i2c_gpio_test smem_test glink_queue_test qrtr_frame_test mdt_test ipc_test backlight_driver_test thermal_driver_test cpufreq_driver_test ddr_driver_test buttons_driver_test rtc_driver_test torch_driver_test battery_driver_test vbat_driver_test plug_watch_test haptic_driver_test imu_driver_test adreno_driver_test cell_driver_test modem_fat_test mpss_driver_test nas_test speaker_driver_test scmi_perf_test audio_device_test station_test apple80211_test lx_test camera_wiring_test camera_driver_test sound_driver_test wifi_driver_test mic_driver_test adsp_driver_test sparse_driver_test ufs_driver_test ufs_whitelist_test ufs_native_read_test ufs_native_write_test input_queue_test guard_test gic_v3_irq_test psci_smp_test a64emu_test user_exception_trace_test memory_floor_test sandbox_blastdoor_test drivers_kconfig_test orientation_test sensor_axes_test sensors_test lsm6dso_test bmi160_test example_led_test; do
 	outdated "$test" && continue
@@ -238,6 +257,18 @@ if ! outdated ramfs_flash_test; then
 	if "$CC" -std=gnu11 -Wall -Wextra -O1 "${SANITIZE[@]}" -I"$WORK/ramfs/stub" -I"$WORK/ramfs" -I"$HERE/../fs/ramfs" \
 	    "$HERE/ramfs_flash_test.c" -o "$WORK/ramfs_flash_test"; then
 		scenarios "" "$WORK/ramfs_flash_test"
+	else
+		failed=1
+	fi
+fi
+
+# what VideoToolbox's samples become for the video chip (components/video/src/hwdec.c), the device a fake
+if ! outdated hwdec_test; then
+	mkdir -p "$WORK/hwdec/sys"
+	echo '#include <sys/ioctl.h>' > "$WORK/hwdec/sys/ioccom.h"
+	echo "== hwdec_test (host${SANITIZE[0]:+, sanitizers})"
+	if "$CC" -std=gnu11 -Wall -Wextra -O1 "${SANITIZE[@]}" -I"$WORK/hwdec" "$HERE/hwdec_test.c" -o "$WORK/hwdec_test"; then
+		timeout 60 "$WORK/hwdec_test" || failed=1
 	else
 		failed=1
 	fi

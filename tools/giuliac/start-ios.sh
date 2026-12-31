@@ -17,4 +17,4 @@ rm -f "${XDG_RUNTIME_DIR:-/tmp}/hakios-phone.ran"
 # (the same ARGS and the same SECONDS from start to start: on any other line iOS makes its MobileGestalt cache anew, and the home screen's
 # process ends once more while everything is starting: init/init.c, mg_cache_fresh())
 store="ufs_write=1 var_flash=ufs"; [ -z "${READONLY:-}" ] || store=
-SENT=1 SHOTS=${SHOTS:-20} CPU= "$P/run-ios.sh" "$1" "$2" "ufs=2 root_apfs=ufs_darwin $store nw=1 systrace=0 touchscreen=1 gpu=1 metal=1 backlight=2 adsp=1 restart_note=1 cam=5 ${3:-}"
+SENT=1 SHOTS=${SHOTS:-20} CPU= "$P/run-ios.sh" "$1" "$2" "ufs=2 root_apfs=ufs_darwin $store nw=1 systrace=0 touchscreen=1 gpu=1 metal=1 backlight=2 adsp=1 restart_note=1 cam=5 torch=3 ${3:-}"

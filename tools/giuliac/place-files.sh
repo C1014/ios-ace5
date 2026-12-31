@@ -6,6 +6,7 @@ set -euo pipefail
 IN=$(cd "${1:?usage: place-files.sh OUT}" && pwd); R=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd); P=$(cd "$R/.." && pwd)
 FW=$R/firmware/giuliac/fw; mkdir -p "$FW" "$P/out/fw-audio" "$P/out/phone-backup"
 cp -f "$IN"/vendor/firmware/{gmu_gen70900.bin,gen70900_sqe.fw,gen70900_zap.mbn} "$FW/"
+[ ! -s "$IN/vendor/firmware/vpu33_4v.mbn" ] || cp -f "$IN/vendor/firmware/vpu33_4v.mbn" "$FW/"      # the video chip's (vidc=; not in files brought before)
 W=$IN/vendor/firmware_mnt/image/kiwi; cp -f "$W/amss20.bin" "$FW/kiwi_amss.bin"; cp -f "$W/phy_ucode20.elf" "$FW/kiwi_m3.bin"
 B=$IN/odm/etc/wifi/kiwi; [ -f "$B/bdwlan.${REGION:-b0c}" ] || { echo "place-files.sh: no Wi-Fi board data for ${REGION:-b0c} ($(cd "$B" && ls -d bdwlan.* | tr '\n' ' '))" >&2; exit 1; }
 cp -f "$B/bdwlan.${REGION:-b0c}" "$FW/kiwi_bdwlan.elf"; cp -f "$B/regdb.bin" "$FW/kiwi_regdb.bin"

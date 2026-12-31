@@ -2,6 +2,8 @@
 
 | Document | What it answers |
 | --- | --- |
+| [giuliac-guide.md](giuliac-guide.md) | The OnePlus Ace 5: what works, building it, putting it on the phone, taking it off. |
+| [giuliac-handover.md](giuliac-handover.md) | The OnePlus Ace 5, for whoever goes on with it: where it stands, what is unproved, what is missing. |
 | [layout.md](layout.md) | Where everything is: each directory, and which directory of the kernel's tree it is. |
 | [architecture.md](architecture.md) | How the boot chain, the kernel, the loader and Darwin user space fit together; what is data, what is a driver, what is the same for every device; what is not in the repository. |
 | [porting.md](porting.md) | How to bring the project up on another Qualcomm phone, step by step. |

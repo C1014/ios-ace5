@@ -819,6 +819,50 @@ hakios_touch_smmu_share(uint64_t iova, uint64_t l3, uint32_t *bank)
 	return true;
 }
 
+/*
+ * The bank's other three gigabytes (1 to 3; the first is the touch screen's and everybody's above): one of them whole to a level-2 table
+ * of the caller's, which the caller fills and changes by itself (vidc_sm8650.c, the video chip); l2 0: taken back. What was made invalid
+ * in such a table is forgotten by the SMMU with hakios_touch_smmu_forget().
+ */
+void
+hakios_touch_smmu_forget(void)
+{
+	__asm__ volatile ("dsb sy" ::: "memory");
+	wr(smmu_cb + CB_TLBIALL, 0);
+	wr(smmu_cb + CB_TLBSYNC, 0);
+	for (int i = 0; i < 1000 && (rd(smmu_cb + CB_TLBSTATUS) & 1); i++) {
+		sleep_us(10);
+	}
+}
+
+/* the bank's fault, if there is one: its status, the address, who (FSYNR0, the stream's part of CBFRSYNRA is the global page's); then cleared */
+uint32_t
+hakios_touch_smmu_fault(uint64_t *address, uint32_t *how)
+{
+	const uint32_t status = smmu_cb != 0 ? rd(smmu_cb + CB_FSR) : 0;
+
+	if ((status & 0x1ff) == 0) {
+		return 0;
+	}
+	*address = (uint64_t)rd(smmu_cb + CB_FAR + 4) << 32 | rd(smmu_cb + CB_FAR);
+	*how = rd(smmu_cb + CB_FSYNR0);
+	wr(smmu_cb + CB_FSR, status);
+	return status;
+}
+
+bool
+hakios_touch_smmu_gigabyte(uint32_t n, uint64_t l2, uint32_t *bank)
+{
+	if (smmu_table == NULL || n < 1 || n > 3) {
+		return false;
+	}
+	smmu_table[n] = l2 != 0 ? l2 | 3 : 0;
+	hakios_touch_smmu_forget();
+	*bank = smmu_bank;
+	hakios_say("syna: SMMU: bank %u: gigabyte %u %s\n", smmu_bank, n, l2 != 0 ? "given" : "taken back");
+	return true;
+}
+
 static void
 smmu_fault_report(const char *when)
 {
@@ -918,7 +962,11 @@ smmu_attach(uint64_t pa, uint32_t size)
 	for (int i = 0; i < 1000 && (rd(smmu_cb + CB_TLBSTATUS) & 1); i++) {
 		sleep_us(10);
 	}
-	wr(smmu_cb + CB_SCTLR, 1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 6);     /* on, TEX remap, AF, faults reported */
+	/*
+	 * on, TEX remap, AF, faults reported; and (bit 8, HUPCF) a fault ends the access that made it, not everybody's: the bank is shared, and without
+	 * it one stray read of the video chip's stopped the Wi-Fi chip for good (2026-12-31)
+	 */
+	wr(smmu_cb + CB_SCTLR, 1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 6 | 1u << 8);
 	__asm__ volatile ("dsb sy" ::: "memory");
 
 	/* the streams to the bank */
