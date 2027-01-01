@@ -3,6 +3,11 @@
 On the OnePlus Ace 5, newest first. What was there before this phone:
 [the original project's history](Documentation/changelog-ios-hyper.md).
 
+## 2027-01-01
+
+- `./patcher.sh`: the short way. It asks for Apple's iOS file and patches it for the phone with ready-made graphics and video parts: no Rust, less to build
+- A zip for the phone's root app puts iOS's start image back into Recovery after an Android update (`out/ios-recovery-flashable.zip`; for one's own phone only)
+
 ## 2026-12-31
 
 - One command does it all: `./install.sh` checks the computer, gets the tools and Apple's file, builds, and puts iOS on the phone,
@@ -31,7 +36,7 @@ On the OnePlus Ace 5, newest first. What was there before this phone:
 - Photographs of the main camera are made of 12 megapixels of the sensor's own, not of the preview's 3 made larger; sharper, and exposed for a shorter time where
   the light allows it. In the dark, and with the 0.5x and front cameras, as before
 - The Camera opened by the lock screen's button stays at 1x
-- The screen no longer turns up while the flashlight is on (not tried on the phone yet)
+- The light sensor is not listened to while the flashlight is on. This does not keep the screen from turning up with it, as was hoped: open
 - A scan for networks while the Wi-Fi chip restarts no longer stops the kernel
 - The port is left to others: [where it stands, and what is next](Documentation/giuliac-handover.md)
 

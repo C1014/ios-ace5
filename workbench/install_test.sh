@@ -114,7 +114,7 @@ ok "tables of an older version are made again, without the phone" '[ $rc = 0 ] &
 echo imx906_8192x6144 > "$T/w/ios-ace5/drivers/board/own_imx906.h"; : > "$T/calls"; run '' build
 ok "... and today's are left" '[ $rc = 0 ] && ! called .'
 rm -r "$T/w/phone-files"; run '' build
-ok "a deleted copy of the phone's files is made anew" '[ $rc = 0 ] && called "pull " && called "build phone"'
+ok "a deleted copy of the phone's files is made anew, and the images with it" '[ $rc = 0 ] && called "pull " && called "build phone" && called "build kernel" && called "build recovery" && ! called "build system"'
 fresh; run 'n\n' build
 ok "no download without a yes" '[ $rc = 1 ] && said "nothing can be built" && ! called "build"'
 fresh; echo damaged > "$T/apple"; run 'y\n' build

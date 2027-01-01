@@ -3,8 +3,8 @@
 iOS 27.0 running directly on the **OnePlus Ace 5 with the Snapdragon 8 Gen 3** (PKG110), next to Android. A normal restart is always
 Android; iOS starts from a computer, or from the phone's Recovery.
 
-**An early alpha, source code only.** You build it yourself from Apple's iOS download and your own phone's files. It has been tried on
-**one phone**. Not for the Ace 5 Pro, the Ace 5 Ultra, the OnePlus 13R or any other phone.
+**An early alpha.** There is no finished image to download, and there cannot be: it would hold Apple's and OnePlus's files. You bring Apple's iOS
+file, and the patcher fits it to your phone, on your computer. It has been tried on **one phone**. Not for the Ace 5 Pro, the Ace 5 Ultra, the OnePlus 13R or any other phone.
 
 **Read [the guide](Documentation/giuliac-guide.md) first**, warnings included: what works, what does not, what you need, and how to take it off again.
 Then one command does it, and asks before each thing it writes to the phone:
@@ -12,7 +12,7 @@ Then one command does it, and asks before each thing it writes to the phone:
 ```sh
 mkdir ace5 && cd ace5
 git clone https://github.com/C1014/ios-ace5.git
-ios-ace5/install.sh
+ios-ace5/patcher.sh
 ```
 
 - [What changed](CHANGELOG.md)

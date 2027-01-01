@@ -9,6 +9,7 @@
 #
 #   --ipsw FILE             Apple's iOS file, if you have it already (else it is downloaded from Apple: 10.7 GB)
 #   --phone-files DIR       what tools/giuliac/pull-phone.sh copied earlier
+#   --ready FILE            ready-made parts (tools/giuliac/ready-parts.sh), so that less has to be built: patcher.sh gives them
 #   --region b0c|b0i|b0e|b0a   the phone's Wi-Fi region (b0c, China: the PKG110's own)
 #   --yes                   does not ask before downloads and system packages. What is written to the phone is always asked
 #
@@ -34,7 +35,8 @@ TOOLCHAIN_URL=https://github.com/L1ghtmann/llvm-project/releases/download/test-2
 TOOLCHAIN_SHA=a72a7a577e2fbe2838b6b5e9c72034fa7d114af96f0e1d4b016f18730ce4056e
 
 NEED_GB=${INSTALL_NEED_GB:-90}         # for everything, from nothing
-IPSW= PHONE_FILES= YES= COMMAND=all
+IPSW= PHONE_FILES= READY= YES= COMMAND=all
+PARTS=$R/tools/giuliac/ready-parts.sh
 export REGION=${REGION:-b0c}
 
 # ---- talking -------------------------------------------------------------------------------------------------------
@@ -100,6 +102,8 @@ check_computer() {
 	good "Linux on $(uname -m), in $WORK"
 	ram=$(awk '/^MemTotal/ {print int($2 / 1000000)}' /proc/meminfo)
 	if [ "$ram" -lt 7 ]; then stop "$ram GB of memory are too few: 16 are needed."; elif [ "$ram" -lt 15 ]; then warn "$ram GB of memory: 16 are asked for, the build may run out"; else good "$ram GB of memory"; fi
+	# (ready-made parts that are in place: less is built)
+	[ -n "${INSTALL_NEED_GB:-}" ] || ! all_ready || need=$((need < 70 ? need : 70))
 	# (what is there already does not have to fit again)
 	[ ! -f "$STATE/built-system" ] || need=$((NEED_GB < 20 ? NEED_GB : 20))
 	[ -f "$STATE/built-system" ] || [ ! -f "$WORK/ios27/BuildManifest.plist" ] || need=$((NEED_GB / 3))
@@ -155,6 +159,18 @@ fetch() {       # URL SHA256 FILE: downloaded once, gone on with after a stop, a
 tools_env() {
 	export THEOS=$WORK/theos RUSTUP_HOME=$WORK/rust/rustup CARGO_HOME=$WORK/rust/cargo PATH=$WORK/rust/cargo/bin:$WORK/tools:$PATH LLVM=${LLVM:-$(dirname "$(command -v ld64.lld || echo /usr/bin/x)")}
 }
+# the ready-made parts put in place, once for each file and each version of this repository
+all_ready() { local p; for p in video turnip metal nativemetal; do "$PARTS" fits "$p" 2> /dev/null || return 1; done; }
+ready_parts() {
+	local said s
+	[ -n "$READY" ] && ! all_ready || return 0
+	title "The ready-made parts"
+	said=$("$PARTS" use "$READY" 2>&1) || stop "$READY cannot be used: $said" "Get it again, or build everything yourself: ./install.sh"
+	note "$said"
+	# (built here before: these take their place)
+	for s in video turnip libraries metal nativemetal small system recovery; do rm -f "$STATE/built-$s"; done
+	if all_ready; then good "$(basename "$READY")"; else warn "$said"; say "What is left out is built here: that needs Rust and takes longer."; fi
+}
 get_tools() {
 	title "Building tools, into $WORK"
 	local dl=$WORK/downloads
@@ -164,12 +180,14 @@ get_tools() {
 		fetch "$IPSWTOOL_URL" "$IPSWTOOL_SHA" "$dl/ipsw.tar.gz"; mkdir -p "$WORK/tools"; tar -xzf "$dl/ipsw.tar.gz" -C "$WORK/tools" ipsw
 	fi
 	good "ipsw"
-	if ! "$WORK/rust/cargo/bin/rustup" target list --toolchain "$RUST" --installed 2> /dev/null | grep -qx aarch64-apple-ios; then
+	if all_ready; then
+		good "ready-made parts (no Rust needed)"
+	elif ! "$WORK/rust/cargo/bin/rustup" target list --toolchain "$RUST" --installed 2> /dev/null | grep -qx aarch64-apple-ios; then
 		say "Rust $RUST (about 300 MB)"
 		fetch "$RUSTUP_URL" "$RUSTUP_SHA" "$dl/rustup-init"; chmod +x "$dl/rustup-init"
 		"$dl/rustup-init" -y -q --no-modify-path --profile minimal --default-toolchain "$RUST" --target aarch64-apple-ios >> "$LOG" 2>&1 || stop "Rust could not be installed." "See the end of $LOG"
 	fi
-	good "Rust $RUST"
+	all_ready || good "Rust $RUST"
 	# one of your own, linked or put here by hand (as the guide had it before there was this script): used as it is, never changed
 	if [ ! -f "$WORK/theos/.install-done" ] && [ ! -f "$STATE/theos-begun" ] && { [ -e "$WORK/theos" ] || [ -L "$WORK/theos" ]; }; then
 		[ -d "$WORK/theos/sdks/iPhoneOS16.5.sdk/usr/include" ] && [ -x "$WORK/theos/toolchain/linux/iphone/bin/ld" ] ||
@@ -249,6 +267,8 @@ phone_files() {
 	# (made by an older version, without the photographs' settings: made again out of the same files)
 	if [ -f "$tables" ] && ! grep -q imx906_8192x6144 "$tables"; then rm -f "$STATE/built-phone"; fi
 	[ ! -f "$STATE/built-phone" ] || return 0
+	# (what is made out of them is made again: the slot, the tables in the kernel, the firmware in the images)
+	rm -f "$STATE/built-kernel" "$STATE/built-small" "$STATE/built-recovery"
 	title "Your phone's own files"
 	if [ -z "$PHONE_FILES" ]; then
 		PHONE_FILES=$WORK/phone-files
@@ -291,7 +311,8 @@ build() {
 	echo "$version" > "$STATE/version"
 	steps=$(sed -n 's/^STEPS="\(.*\)"$/\1/p' "$BUILD"); total=$(wc -w <<< "$steps")
 	[ "$total" -gt 0 ] || stop "$BUILD names no steps."
-	say "$total steps. The first time took 25 minutes on a fast computer with 16 cores, and takes hours on a small one. You can stop with Ctrl+C and start again."
+	if all_ready; then say "$total steps, some of them ready-made. You can stop with Ctrl+C and start again."
+	else say "$total steps. The first time took 25 minutes on a fast computer with 16 cores, and takes hours on a small one. You can stop with Ctrl+C and start again."; fi
 	for s in $steps; do
 		n=$((n + 1))
 		if [ -f "$STATE/built-$s" ]; then printf '  %2d/%d  %-44s done before\n' "$n" "$total" "$(label "$s")"; continue; fi
@@ -390,7 +411,7 @@ phone() {
 while [ $# -gt 0 ]; do
 	case $1 in
 	check|build|phone|start|all) COMMAND=$1 ;;
-	--ipsw|--phone-files|--region) [ $# -ge 2 ] || stop "$1 needs something after it."; case $1 in --ipsw) IPSW=$2 ;; --phone-files) PHONE_FILES=$2 ;; *) REGION=$2 ;; esac; shift ;;
+	--ipsw|--phone-files|--region|--ready) [ $# -ge 2 ] || stop "$1 needs something after it."; case $1 in --ipsw) IPSW=$2 ;; --ready) READY=$2 ;; --phone-files) PHONE_FILES=$2 ;; *) REGION=$2 ;; esac; shift ;;
 	--yes) YES=1 ;;
 	-h|--help|help) usage; exit 0 ;;
 	*) usage >&2; stop "\"$1\" is nothing this knows." ;;
@@ -398,6 +419,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 case $REGION in b0c|b0i|b0e|b0a) ;; *) stop "the region is b0c, b0i, b0e or b0a, not \"$REGION\"." ;; esac
+[ -z "$READY" ] || { READY=$(realpath -m "$READY"); [ -f "$READY" ] || stop "there is no file $READY"; NEED_GB=${INSTALL_NEED_GB:-70}; }
 [ -z "$IPSW" ] || IPSW=$(realpath -m "$IPSW"); [ -z "$PHONE_FILES" ] || PHONE_FILES=$(realpath -m "$PHONE_FILES")
 printf '%siOS 27 on the OnePlus Ace 5%s: an early alpha, for the PKG110 (Snapdragon 8 Gen 3) only\n' "$B" "$N"
 check_computer
@@ -411,7 +433,7 @@ install_packages
 [ -z "$MISSING" ] || [ "$(clang -dumpversion | cut -d. -f1)" -ge 21 ] || stop "clang is too old: 21 or newer is needed."
 case $COMMAND in
 all|build)
-	get_tools; phone_files; get_ipsw; build
+	ready_parts; get_tools; phone_files; get_ipsw; build
 	[ "$COMMAND" = all ] || { say ""; say "Next, onto the phone: ./install.sh phone"; exit 0; }
 	phone ;;
 phone) tools_env; phone ;;

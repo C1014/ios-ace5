@@ -1,0 +1,9 @@
+#!/sbin/sh
+# a custom recovery's way in: update-binary VERSION OUTPUT-FD ZIP
+OUT=/proc/self/fd/$2; ZIP=$3; T=/tmp/ios-ace5
+ui() { while IFS= read -r line; do printf 'ui_print %s\nui_print\n' "$line" >> "$OUT"; done; }
+rm -rf $T; mkdir -p $T
+unzip -oq "$ZIP" recovery.img recovery.sha256 slot flash.sh -d $T || { echo "! the zip cannot be unpacked" | ui; exit 1; }
+sh $T/flash.sh $T/recovery.img "$(cut -c1-64 $T/recovery.sha256)" "$(cat $T/slot)" > $T/log 2>&1; rc=$?
+ui < $T/log; rm -rf $T
+exit $rc

@@ -23,7 +23,7 @@ These are in the source. They pass the tests on the computer; on the phone they 
 | 50 megapixel frames | the sensor's colour bars, whole, 6 of 6; one photograph made of such a frame | a real scene. The Camera does not ask for them, and the file saved is 12 megapixels either way |
 | The Camera opening at 1x from the lock screen | two openings | more |
 | The flashlight's levels | iOS fades it up and down | each step of the slider by eye |
-| The screen staying as it is while the flashlight is on | **nothing: never started on the phone** | whether the light sensor is the reason at all. The log says what it saw: look for `ssc: the flashlight was on` |
+| The screen staying as it is while the flashlight is on | **it still turns up** (tried 2027-01-01) | the real reason. It is not the light sensor: it saw 2.6 lux at most, and iOS raised the level from 579 to 774. Not looked into: a request for HDR headroom as the flashlight opens in the Dynamic Island (`bl_trace=1`) |
 
 ## What is missing, the nearest first
 

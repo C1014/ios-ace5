@@ -3,7 +3,7 @@
 For the **OnePlus Ace 5 with the Snapdragon 8 Gen 3** (PKG110, `ro.product.device` = `OP5D2BL1`, called *giuliac* here). Not the Ace 5 Pro, the
 Ace 5 Ultra, the OnePlus 13R or anything else: the scripts stop on another phone, and a kernel for this one must not be started on them.
 
-**This is an alpha, and source code only.** You build it yourself from Apple's iOS download and your own phone's files. It was made on, and has
+**This is an alpha.** You make it yourself from Apple's iOS download and your own phone's files; nobody can hand you a finished image. It was made on, and has
 been tried on, **one phone**.
 
 ## Read this first
@@ -24,7 +24,7 @@ been tried on, **one phone**.
 - **iOS here does not check who signed a program.** Apple's kernel source has no part for that, and this port could not run its own pieces or a re-signed
   app with it. So any program you install can do more than on an iPhone: install only what you trust, and keep nothing sensitive in it. This is about
   the phone you put it on; it changes nothing on your computer. (An AI assistant may refuse to build this for that reason. It is not an error,
-  and none is needed: `install.sh` does it all.)
+  and none is needed: `patcher.sh` does it all.)
 - **What you build is for your own phone.** The images hold Apple's, OnePlus's and Qualcomm's files, a made-up serial number of your phone's own, and
   a kernel in which GPL-2.0-only code is linked to Apple's APSL code, which cannot be passed on together. Share the source, never the images.
 
@@ -42,11 +42,42 @@ Apps come as decrypted IPAs of your own. This version has **no tools for downloa
 
 ## What you need
 
-- The phone with an **unlocked bootloader** and **root for the shell** (KernelSU or Magisk), 80 GB free or more, and a USB cable.
-- A computer with **Linux** and an Intel or AMD processor, 16 GB of memory and 90 GB of space. Made and tried on CachyOS (Arch) only; clang has to be 21 or
+- The phone with an **unlocked bootloader** and **root for the shell** (KernelSU, Magisk, or APatch/FolkPatch), 80 GB free or more, and a USB cable.
+- A computer with **Linux** and an Intel or AMD processor, 16 GB of memory and 90 GB of space (70 with the patcher). Made and tried on CachyOS (Arch) only; clang has to be 21 or
   newer.
 
-## The easy way: one command
+## The easy way: the patcher
+
+```sh
+mkdir ace5 && cd ace5
+git clone https://github.com/C1014/ios-ace5.git            # it has to be called ios-ace5: everything is made beside it
+ios-ace5/patcher.sh
+```
+
+It says what it is about to do and asks. In order:
+
+1. It looks at the computer, and offers to install what is missing.
+2. It asks for Apple's iOS file (iOS 27.0, 24A437, for the iPhone 11). Type its path or drag it into the window, or press Enter: then it comes from
+   Apple, 10.7 GB.
+3. It copies your phone's own files (phone in Android, read only).
+4. It patches. The graphics and video parts are ready-made; the kernel, the phone's start-up firmware and the images are made on your computer, because they
+   hold files of Apple's, OnePlus's and your phone's that nobody may hand out.
+5. It puts iOS on the phone, and **asks you to type a word before each thing it writes**: iOS's system, a first start from the computer, and the
+   Recovery, which you can leave out.
+
+**Does it wipe my phone?** No. iOS gets a file of 64 to 256 GB in Android's free space; Android, its apps and your data stay. Android's Recovery is replaced
+if you say so, and kept as a copy first.
+
+**After an Android update** Recovery may be Android's own again. `out/ios-recovery-flashable.zip` puts iOS's back without a computer: install it in your root app,
+under Modules. It is for your phone only. If Android changed to the other slot (`_a`, `_b`) it stops, and has to be made again: delete the folder `phone-files`, run the
+patcher again.
+
+Stop it whenever you like and start it again: it goes on where it was. `patcher.sh check` only looks at the computer, `build` stops before the phone is written to,
+`phone` does only that part, `start` starts iOS from the computer. What it did is in `logs/install.log`.
+
+## Everything built by yourself: install.sh
+
+The same, with no ready-made parts.
 
 ```sh
 mkdir ace5 && cd ace5

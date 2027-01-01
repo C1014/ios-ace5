@@ -1,0 +1,3 @@
+# The package of ready-made parts that belongs to this version (tools/giuliac/ready-parts.sh make): what patcher.sh looks for, and downloads if an
+# address is given. One line: NAME SHA-256 URL (or "-": it is not published, and has to be given with --ready).
+ios-ace5-ready-parts-20270101.tar.zst 95bb594455013fbd61a7195f6ada3df1165188dce4da7395982e53df51f97a7a https://github.com/C1014/ios-ace5/releases/download/ready-parts-20270101/ios-ace5-ready-parts-20270101.tar.zst
